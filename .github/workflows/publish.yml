@@ -70,6 +70,63 @@ jobs:
       issues: read
       pull-requests: write
     steps:
+      - name: Prepare Release state check
+        run: |
+          cat > "$RUNNER_TEMP/verify-agenux-release.sh" <<'BASH'
+          set -euo pipefail
+          if [[ "$RELEASE_NAME" == "$SOURCE_TAG" ]]; then
+            version=${SOURCE_TAG#v}
+            gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$SOURCE_TAG" |
+              jq -e --arg tag "$SOURCE_TAG" --arg prefix "agenux_${version}_linux_" '
+                .tag_name == $tag and .draft == false and .prerelease == false and
+                (.assets | all(.state == "uploaded")) and
+                ([.assets[].name] | sort) == (["SHA256SUMS", ($prefix+"amd64.tar.gz"), ($prefix+"arm64.tar.gz")] | sort)
+              ' >/dev/null
+            exit 0
+          fi
+          release_json="$RUNNER_TEMP/agenux-release-$GITHUB_RUN_ID.json"
+          release_error="$RUNNER_TEMP/agenux-release-$GITHUB_RUN_ID.err"
+          umask 077
+          release_exists=false
+          if gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_NAME" \
+            > "$release_json" 2> "$release_error"; then
+            release_exists=true
+            asset_count=$(jq '.assets | length' "$release_json")
+            if [[ "$asset_count" -gt 0 ]]; then
+              echo "Error: automatic bottle retry refused: Release $RELEASE_NAME contains $asset_count asset(s)." >&2
+              jq -r '.assets[].name | "  - \(.)"' "$release_json" >&2
+              echo "  - Release: $(jq -r '.html_url' "$release_json")" >&2
+              echo "  => Do not merge the Bottle PR or retry automatically; inspect and reconcile the Release and Formula state, then rerun --apply --bottle." >&2
+              exit 1
+            fi
+            [[ "$(jq -r '.tag_name' "$release_json")" == "$RELEASE_NAME" ]]
+            [[ "$(jq -r '.name' "$release_json")" == "$RELEASE_NAME" ]]
+            [[ "$(jq -r '.target_commitish' "$release_json")" == "master" ]]
+            [[ "$(jq -r '.draft' "$release_json")" == "false" ]]
+            [[ "$(jq -r '.prerelease' "$release_json")" == "false" ]]
+          elif ! grep -Fq '(HTTP 404)' "$release_error"; then
+            echo "Error: unable to verify GitHub Release $RELEASE_NAME." >&2
+            exit 1
+          fi
+
+          release_ref_json="$RUNNER_TEMP/agenux-release-ref-$GITHUB_RUN_ID.json"
+          release_ref_error="$RUNNER_TEMP/agenux-release-ref-$GITHUB_RUN_ID.err"
+          if gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_NAME" \
+            > "$release_ref_json" 2> "$release_ref_error"; then
+            [[ "$release_exists" == "true" ]]
+            [[ "$(jq -r '.object.type' "$release_ref_json")" == "commit" ]]
+            [[ "$(jq -r '.object.sha' "$release_ref_json")" == "$EXPECTED_MASTER_SHA" ]]
+          elif grep -Fq '(HTTP 404)' "$release_ref_error"; then
+            [[ "$release_exists" == "false" ]]
+          else
+            echo "Error: unable to verify GitHub Release tag $RELEASE_NAME." >&2
+            exit 1
+          fi
+
+          BASH
+
       - name: Validate publication attempt
         id: publication_guard
         env:
@@ -98,8 +155,11 @@ jobs:
           [[ "$EXPECTED_MASTER_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_SOURCE_TAG_OBJECT" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$RELEASE_NAME" =~ ^agenux-[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$SOURCE_TAG" == "v${RELEASE_NAME#agenux-}" ]]
+          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          case "$SOURCE_TAG" in
+            v0.1.0|v0.1.1) [[ "$RELEASE_NAME" == "agenux-${SOURCE_TAG#v}" ]] ;;
+            *) [[ "$RELEASE_NAME" == "$SOURCE_TAG" ]] ;;
+          esac
           [[ "$GITHUB_RUN_ATTEMPT" == "1" ]]
 
           list_canonical_run_ids() {
@@ -227,7 +287,7 @@ jobs:
             IFS=$'\t' read -r state merged head head_branch base base_branch <<< "$pull_request_state"
             [[ "$state" == "open" && "$merged" == "false" ]]
             [[ "$head" == "$HEAD_SHA" ]]
-            [[ "$head_branch" == "bottle/$RELEASE_NAME" ]]
+            [[ "$head_branch" == "bottle/agenux-${SOURCE_TAG#v}" ]]
             [[ "$base" == "$EXPECTED_BASE_SHA" ]]
             [[ "$base_branch" == "master" ]]
             master_sha=$(gh api --method GET \
@@ -235,46 +295,7 @@ jobs:
             [[ "$master_sha" == "$EXPECTED_MASTER_SHA" ]]
           fi
 
-          release_json="$RUNNER_TEMP/agenux-release-$GITHUB_RUN_ID.json"
-          release_error="$RUNNER_TEMP/agenux-release-$GITHUB_RUN_ID.err"
-          umask 077
-          release_exists=false
-          if gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_NAME" \
-            > "$release_json" 2> "$release_error"; then
-            release_exists=true
-            asset_count=$(jq '.assets | length' "$release_json")
-            if [[ "$asset_count" -gt 0 ]]; then
-              echo "Error: automatic bottle retry refused: Release $RELEASE_NAME contains $asset_count asset(s)." >&2
-              jq -r '.assets[].name | "  - \(.)"' "$release_json" >&2
-              echo "  - Release: $(jq -r '.html_url' "$release_json")" >&2
-              echo "  => Do not merge the Bottle PR or retry automatically; inspect and reconcile the Release and Formula state, then rerun --apply --bottle." >&2
-              exit 1
-            fi
-            [[ "$(jq -r '.tag_name' "$release_json")" == "$RELEASE_NAME" ]]
-            [[ "$(jq -r '.name' "$release_json")" == "$RELEASE_NAME" ]]
-            [[ "$(jq -r '.target_commitish' "$release_json")" == "master" ]]
-            [[ "$(jq -r '.draft' "$release_json")" == "false" ]]
-            [[ "$(jq -r '.prerelease' "$release_json")" == "false" ]]
-          elif ! grep -Fq '(HTTP 404)' "$release_error"; then
-            echo "Error: unable to verify GitHub Release $RELEASE_NAME." >&2
-            exit 1
-          fi
-
-          release_ref_json="$RUNNER_TEMP/agenux-release-ref-$GITHUB_RUN_ID.json"
-          release_ref_error="$RUNNER_TEMP/agenux-release-ref-$GITHUB_RUN_ID.err"
-          if gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_NAME" \
-            > "$release_ref_json" 2> "$release_ref_error"; then
-            [[ "$release_exists" == "true" ]]
-            [[ "$(jq -r '.object.type' "$release_ref_json")" == "commit" ]]
-            [[ "$(jq -r '.object.sha' "$release_ref_json")" == "$EXPECTED_MASTER_SHA" ]]
-          elif grep -Fq '(HTTP 404)' "$release_ref_error"; then
-            [[ "$release_exists" == "false" ]]
-          else
-            echo "Error: unable to verify GitHub Release tag $RELEASE_NAME." >&2
-            exit 1
-          fi
+          bash "$RUNNER_TEMP/verify-agenux-release.sh"
 
           source_tag_data=$(gh api --method GET \
             "repos/$GITHUB_REPOSITORY/git/ref/tags/$SOURCE_TAG" \
@@ -365,7 +386,7 @@ jobs:
             IFS=$'\t' read -r state merged head head_branch base base_branch <<< "$pull_request_state"
             [[ "$state" == "open" && "$merged" == "false" ]]
             [[ "$head" == "$HEAD_SHA" ]]
-            [[ "$head_branch" == "bottle/$RELEASE_NAME" ]]
+            [[ "$head_branch" == "bottle/agenux-${SOURCE_TAG#v}" ]]
             [[ "$base" == "$EXPECTED_BASE_SHA" ]]
             [[ "$base_branch" == "master" ]]
             master_sha=$(gh api --method GET \
@@ -387,46 +408,7 @@ jobs:
             [[ "$formula_release_name" == "$RELEASE_NAME" ]]
           fi
 
-          release_json="$RUNNER_TEMP/agenux-release-recheck-$GITHUB_RUN_ID.json"
-          release_error="$RUNNER_TEMP/agenux-release-recheck-$GITHUB_RUN_ID.err"
-          umask 077
-          release_exists=false
-          if gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_NAME" \
-            > "$release_json" 2> "$release_error"; then
-            release_exists=true
-            asset_count=$(jq '.assets | length' "$release_json")
-            if [[ "$asset_count" -gt 0 ]]; then
-              echo "Error: automatic bottle retry refused: Release $RELEASE_NAME contains $asset_count asset(s)." >&2
-              jq -r '.assets[].name | "  - \(.)"' "$release_json" >&2
-              echo "  - Release: $(jq -r '.html_url' "$release_json")" >&2
-              echo "  => Do not merge the Bottle PR or retry automatically; inspect and reconcile the Release and Formula state, then rerun --apply --bottle." >&2
-              exit 1
-            fi
-            [[ "$(jq -r '.tag_name' "$release_json")" == "$RELEASE_NAME" ]]
-            [[ "$(jq -r '.name' "$release_json")" == "$RELEASE_NAME" ]]
-            [[ "$(jq -r '.target_commitish' "$release_json")" == "master" ]]
-            [[ "$(jq -r '.draft' "$release_json")" == "false" ]]
-            [[ "$(jq -r '.prerelease' "$release_json")" == "false" ]]
-          elif ! grep -Fq '(HTTP 404)' "$release_error"; then
-            echo "Error: unable to verify GitHub Release $RELEASE_NAME." >&2
-            exit 1
-          fi
-
-          release_ref_json="$RUNNER_TEMP/agenux-release-ref-recheck-$GITHUB_RUN_ID.json"
-          release_ref_error="$RUNNER_TEMP/agenux-release-ref-recheck-$GITHUB_RUN_ID.err"
-          if gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_NAME" \
-            > "$release_ref_json" 2> "$release_ref_error"; then
-            [[ "$release_exists" == "true" ]]
-            [[ "$(jq -r '.object.type' "$release_ref_json")" == "commit" ]]
-            [[ "$(jq -r '.object.sha' "$release_ref_json")" == "$EXPECTED_MASTER_SHA" ]]
-          elif grep -Fq '(HTTP 404)' "$release_ref_error"; then
-            [[ "$release_exists" == "false" ]]
-          else
-            echo "Error: unable to verify GitHub Release tag $RELEASE_NAME." >&2
-            exit 1
-          fi
+          bash "$RUNNER_TEMP/verify-agenux-release.sh"
 
           current_source_tag=$(gh api --method GET \
             "repos/$GITHUB_REPOSITORY/git/ref/tags/$SOURCE_TAG" \
@@ -482,59 +464,20 @@ jobs:
           }
 
           verify_normal_publication_state() {
-            local asset_count base base_branch head head_branch master_sha merged
-            local release_error release_exists release_json release_ref_error release_ref_json state
+            local base base_branch head head_branch master_sha merged
+            local state
             pull_request_state=$(gh api --method GET \
               "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" \
               --jq '[.state, .merged, .head.sha, .head.ref, .base.sha, .base.ref] | @tsv')
             IFS=$'\t' read -r state merged head head_branch base base_branch <<< "$pull_request_state"
             [[ "$state" == "open" && "$merged" == "false" ]]
-            [[ "$head" == "$HEAD_SHA" && "$head_branch" == "bottle/$RELEASE_NAME" ]]
+            [[ "$head" == "$HEAD_SHA" && "$head_branch" == "bottle/agenux-${SOURCE_TAG#v}" ]]
             [[ "$base" == "$EXPECTED_MASTER_SHA" && "$base_branch" == "master" ]]
             master_sha=$(gh api --method GET \
               "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
             [[ "$master_sha" == "$EXPECTED_MASTER_SHA" ]]
 
-            release_json="$RUNNER_TEMP/agenux-release-final-$GITHUB_RUN_ID.json"
-            release_error="$RUNNER_TEMP/agenux-release-final-$GITHUB_RUN_ID.err"
-            release_ref_json="$RUNNER_TEMP/agenux-release-ref-final-$GITHUB_RUN_ID.json"
-            release_ref_error="$RUNNER_TEMP/agenux-release-ref-final-$GITHUB_RUN_ID.err"
-            umask 077
-            release_exists=false
-            if gh api --method GET \
-              "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_NAME" \
-              > "$release_json" 2> "$release_error"; then
-              release_exists=true
-              asset_count=$(jq '.assets | length' "$release_json")
-              [[ "$asset_count" =~ ^[0-9]+$ ]]
-              if [[ "$asset_count" -gt 0 ]]; then
-                echo "Error: automatic bottle retry refused: Release $RELEASE_NAME contains $asset_count asset(s)." >&2
-                jq -r '.assets[].name | "  - \(.)"' "$release_json" >&2
-                echo "  - Release: $(jq -r '.html_url' "$release_json")" >&2
-                echo "  => Do not merge the Bottle PR or retry automatically; inspect and reconcile the Release and Formula state, then rerun --apply --bottle." >&2
-                exit 1
-              fi
-              [[ "$(jq -r '.tag_name' "$release_json")" == "$RELEASE_NAME" ]]
-              [[ "$(jq -r '.name' "$release_json")" == "$RELEASE_NAME" ]]
-              [[ "$(jq -r '.target_commitish' "$release_json")" == "master" ]]
-              [[ "$(jq -r '.draft' "$release_json")" == "false" ]]
-              [[ "$(jq -r '.prerelease' "$release_json")" == "false" ]]
-            elif ! grep -Fq '(HTTP 404)' "$release_error"; then
-              echo "Error: unable to verify GitHub Release $RELEASE_NAME immediately before bottle publication." >&2
-              exit 1
-            fi
-            if gh api --method GET \
-              "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_NAME" \
-              > "$release_ref_json" 2> "$release_ref_error"; then
-              [[ "$release_exists" == "true" ]]
-              [[ "$(jq -r '.object.type' "$release_ref_json")" == "commit" ]]
-              [[ "$(jq -r '.object.sha' "$release_ref_json")" == "$EXPECTED_MASTER_SHA" ]]
-            elif grep -Fq '(HTTP 404)' "$release_ref_error"; then
-              [[ "$release_exists" == "false" ]]
-            else
-              echo "Error: unable to verify GitHub Release tag $RELEASE_NAME immediately before bottle publication." >&2
-              exit 1
-            fi
+            bash "$RUNNER_TEMP/verify-agenux-release.sh"
           }
 
           if [[ -n "$RECOVERY_BASE_SHA" || -n "$RECOVERY_MERGE_SHA" || -n "$RECOVERY_MASTER_SHA" ]]; then
@@ -579,29 +522,32 @@ jobs:
             [[ "$bottle_count" == "1" && "$bottle_sha_count" == "0" ]]
             release_name=$(git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb" | \
               sed -nE 's|^[[:space:]]+root_url ".*/releases/download/([^\"]+)"$|\1|p')
-            [[ "$release_name" =~ ^agenux-[0-9]+\.[0-9]+\.[0-9]+$ ]]
             [[ "$release_name" == "$RELEASE_NAME" ]]
-            [[ "$head_branch" == "bottle/$release_name" ]]
+            [[ "$head_branch" == "bottle/agenux-${SOURCE_TAG#v}" ]]
             git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb" | grep -Fx \
               "    root_url \"https://github.com/${GITHUB_REPOSITORY,,}/releases/download/$release_name\"" >/dev/null
-            release_error="$RUNNER_TEMP/agenux-release-check.err"
-            umask 077
-            if gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$release_name" \
-              --silent 2>"$release_error"; then
-              echo "release $release_name already exists; refusing recovery overwrite" >&2
-              exit 1
-            elif ! grep -Fq '(HTTP 404)' "$release_error"; then
-              echo "unable to verify release $release_name for recovery" >&2
-              exit 1
-            fi
-            release_ref_error="$RUNNER_TEMP/agenux-release-ref-check.err"
-            if gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$release_name" \
-              --silent 2>"$release_ref_error"; then
-              echo "release tag $release_name already exists; refusing recovery overwrite" >&2
-              exit 1
-            elif ! grep -Fq '(HTTP 404)' "$release_ref_error"; then
-              echo "unable to verify release tag $release_name for recovery" >&2
-              exit 1
+            if [[ "$RELEASE_NAME" == "$SOURCE_TAG" ]]; then
+              bash "$RUNNER_TEMP/verify-agenux-release.sh"
+            else
+              release_error="$RUNNER_TEMP/agenux-release-check.err"
+              umask 077
+              if gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$release_name" \
+                --silent 2>"$release_error"; then
+                echo "release $release_name already exists; refusing recovery overwrite" >&2
+                exit 1
+              elif ! grep -Fq '(HTTP 404)' "$release_error"; then
+                echo "unable to verify release $release_name for recovery" >&2
+                exit 1
+              fi
+              release_ref_error="$RUNNER_TEMP/agenux-release-ref-check.err"
+              if gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$release_name" \
+                --silent 2>"$release_ref_error"; then
+                echo "release tag $release_name already exists; refusing recovery overwrite" >&2
+                exit 1
+              elif ! grep -Fq '(HTTP 404)' "$release_ref_error"; then
+                echo "unable to verify release tag $release_name for recovery" >&2
+                exit 1
+              fi
             fi
             test_runs=$(gh api --method GET --paginate \
               "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs" -f per_page=100 \
@@ -621,7 +567,8 @@ jobs:
             PULL_REQUEST="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PULL_REQUEST"
             [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
             GITHUB_SHA="$RECOVERY_BASE_SHA" brew pr-pull --debug --keep-old --clean \
-              --no-cherry-pick --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
+              --no-cherry-pick --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST" \
+              --root-url="$GITHUB_SERVER_URL/${GITHUB_REPOSITORY,,}/releases/download/$RELEASE_NAME"
             exit 0
           fi
           verify_source_tag
@@ -657,8 +604,26 @@ jobs:
           [[ "$bottle_sha_count" -gt 0 ]]
           git -C "$tap_path" push origin "HEAD:refs/heads/master"
 
+      - name: Merge published Formula through its release PR
+        if: steps.publication_guard.outputs.proceed == 'true' && inputs.release_name == inputs.source_tag && inputs.recovery_base_sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        working-directory: ${{ steps.agenux-tap.outputs.path }}
+        run: |
+          branch="bottle/agenux-${SOURCE_TAG#v}"
+          published=$(git rev-parse HEAD)
+          [[ "$(git diff --name-only "$HEAD_SHA" "$published")" == "Formula/agenux.rb" ]]
+          git checkout --detach "$HEAD_SHA"
+          git checkout "$published" -- Formula/agenux.rb
+          git commit -m "Register Agenux ${SOURCE_TAG#v} bottles"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr merge "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$(git rev-parse HEAD)"
+
       - name: Push commits
-        if: ${{ steps.publication_guard.outputs.proceed == 'true' && inputs.recovery_base_sha == '' && inputs.recovery_merge_sha == '' && inputs.recovery_master_sha == '' }}
+        if: ${{ steps.publication_guard.outputs.proceed == 'true' && inputs.release_name != inputs.source_tag && inputs.recovery_base_sha == '' && inputs.recovery_merge_sha == '' && inputs.recovery_master_sha == '' }}
         uses: Homebrew/actions/git-try-push@fd832223f9f99ebf0244dd20658680e5d4aca049 # 2026.08.03.2
         with:
           branch: master
