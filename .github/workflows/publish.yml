@@ -441,6 +441,10 @@ jobs:
           [[ "$source_target_type" == "commit" ]]
           [[ "$source_target_sha" == "$EXPECTED_SOURCE_SHA" ]]
 
+      - name: Trust the Agenux formula for bottle publication
+        if: steps.publication_guard.outputs.proceed == 'true'
+        run: brew trust --formula leo1394/agenux/agenux
+
       - name: Pull bottles
         if: steps.publication_guard.outputs.proceed == 'true'
         env:
