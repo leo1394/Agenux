@@ -378,7 +378,7 @@ jobs:
           git -C "$tap_path" cat-file -e "$HEAD_SHA^{commit}"
           formula_contents=$(git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb")
           grep -Fqx \
-            "  url \"https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$SOURCE_TAG.tar.gz\"" \
+            "  url \"https://github.com/${GITHUB_REPOSITORY,,}/archive/refs/tags/$SOURCE_TAG.tar.gz\"" \
             <<< "$formula_contents"
           formula_release_name=$(sed -nE \
             's|^[[:space:]]+root_url ".*/releases/download/([^\"]+)"$|\1|p' \
@@ -579,7 +579,7 @@ jobs:
             [[ "$release_name" == "$RELEASE_NAME" ]]
             [[ "$head_branch" == "bottle/$release_name" ]]
             git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb" | grep -Fx \
-              "    root_url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$release_name\"" >/dev/null
+              "    root_url \"https://github.com/${GITHUB_REPOSITORY,,}/releases/download/$release_name\"" >/dev/null
             release_error="$RUNNER_TEMP/agenux-release-check.err"
             umask 077
             if gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$release_name" \
@@ -624,7 +624,8 @@ jobs:
           verify_normal_publication_state
           PULL_REQUEST="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PULL_REQUEST"
           [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
-          brew pr-pull --debug --keep-old --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
+          brew pr-pull --debug --keep-old --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST" --clean \
+            --root-url="$GITHUB_SERVER_URL/${GITHUB_REPOSITORY,,}/releases/download/$RELEASE_NAME"
 
       - name: Push recovered bottle commit
         if: ${{ steps.publication_guard.outputs.proceed == 'true' && inputs.recovery_base_sha != '' }}
