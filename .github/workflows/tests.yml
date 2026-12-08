@@ -87,21 +87,21 @@ jobs:
           EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
         run: |
           [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
-          brew test-bot --only-cleanup-before
+          brew test-bot --only-cleanup-before --tap="$GITHUB_REPOSITORY"
 
       - name: Set up test-bot
         env:
           EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
         run: |
           [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
-          brew test-bot --only-setup
+          brew test-bot --only-setup --tap="$GITHUB_REPOSITORY"
 
       - name: Test tap syntax
         env:
           EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
         run: |
           [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
-          brew test-bot --only-tap-syntax
+          brew test-bot --only-tap-syntax --tap="$GITHUB_REPOSITORY"
 
       - name: Test formulae
         if: github.event_name == 'pull_request'
@@ -109,7 +109,7 @@ jobs:
           EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
         run: |
           [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
-          brew test-bot --only-formulae --keep-old leo1394/agenux/agenux
+          brew test-bot --only-formulae --keep-old --tap="$GITHUB_REPOSITORY" leo1394/agenux/agenux
 
       - name: Upload bottles as artifact
         if: success() && github.event_name == 'pull_request'
