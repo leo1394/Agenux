@@ -618,6 +618,11 @@ jobs:
           [[ "$(git diff --name-only "$HEAD_SHA" "$published")" == "Formula/agenux.rb" ]]
           git checkout --detach "$HEAD_SHA"
           git checkout "$published" -- Formula/agenux.rb
+          # brew may write its inferred tap URL even with an explicit upload URL.
+          expected="$GITHUB_SERVER_URL/${GITHUB_REPOSITORY,,}/releases/download/$SOURCE_TAG"
+          [[ "$(grep -c '^    root_url ' Formula/agenux.rb)" == 1 ]]
+          sed -i "s|^    root_url .*|    root_url \"$expected\"|" Formula/agenux.rb
+          git add Formula/agenux.rb
           git commit -m "Register Agenux ${SOURCE_TAG#v} bottles"
           git push origin "HEAD:refs/heads/$branch"
           gh pr merge "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$(git rev-parse HEAD)"
