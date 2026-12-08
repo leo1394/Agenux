@@ -194,7 +194,7 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
     if method=="auth.verify"{return empty,auth.Authenticate(stringParam(p,"code"))}
     principal,err:=auth.Authorize();if err!=nil{return nil,err}
     switch method{
-    case "agent.info":return map[string]any{"instanceId":s.config.InstanceID,"instanceName":s.config.InstanceName,"platform":"a2x","type":s.config.AgentType,"name":"Agenux","version":"0.1.0-go","a2xVersion":1,"a2aVersion":"1.0.0","legacyA2aVersion":"0.3.0","principal":map[string]string{"id":principal.ID,"username":principal.Username},"capabilities":s.capabilities(),"methods":s.advertisedMethods()},nil
+    case "agent.info":return map[string]any{"instanceId":s.config.InstanceID,"instanceName":s.config.InstanceName,"platform":"a2x","type":s.config.AgentType,"name":"Agenux","version":"0.1.1-go","a2xVersion":1,"a2aVersion":"1.0.0","legacyA2aVersion":"0.3.0","principal":map[string]string{"id":principal.ID,"username":principal.Username},"capabilities":s.capabilities(),"methods":s.advertisedMethods()},nil
     case "skill.search","skill.install","composer.catalog":if s.extension==nil{return nil,errUnsupported};return s.extension(auth.Context(),principal,method,p)
     case "agent.status":return s.activityStatus(principal)
     case "project.list","project.create","project.archive","project.delete":return s.projectCall(auth.Context(),principal,method,p)
