@@ -1,0 +1,56 @@
+//go:build darwin || linux
+
+package execution
+
+import (
+    "agenux-cli/internal/adapter"
+    "agenux-cli/internal/identity"
+    "encoding/json"
+    "os"
+    "testing"
+)
+func isolationFixture()isolationDocument{
+    return isolationDocument{Version:1,ControlUID:501,ControlGID:501,Profiles:[]IsolatedProfile{{Principal:"00000000-0000-4000-8000-000000000001",UID:701,GID:701,Username:"agent-fixture",Home:"/var/agenux/home/p1",Native:adapter.Profile{Type:"opencode",Executable:"/opt/agenux/opencode",DataRoot:"/var/agenux/data",Environment:[]string{"HOME=/var/agenux/home/p1","TERM=xterm-256color","PATH=/usr/bin:/bin"}}}}}
+}
+func TestIsolationPolicyRejectsUnsafeIdentityAndEnvironment(t *testing.T){
+    cases:=[]struct{name string;change func(*isolationDocument)}{
+        {"root",func(d *isolationDocument){d.Profiles[0].UID=0}},
+        {"controller",func(d *isolationDocument){d.Profiles[0].UID=d.ControlUID}},
+        {"shared-execution-uid",func(d *isolationDocument){p:=d.Profiles[0];p.Principal="00000000-0000-4000-8000-000000000002";d.Profiles=append(d.Profiles,p)}},
+        {"group-root",func(d *isolationDocument){d.Profiles[0].GID=0}},
+        {"path-traversal",func(d *isolationDocument){d.Profiles[0].Native.DataRoot="/var/../etc"}},
+        {"loader-injection",func(d *isolationDocument){d.Profiles[0].Native.Environment=append(d.Profiles[0].Native.Environment,"DYLD_INSERT_LIBRARIES=/evil")}},
+        {"home-rebind",func(d *isolationDocument){d.Profiles[0].Native.Environment=[]string{"HOME=/other"}}},
+        {"inherited-home",func(d *isolationDocument){d.Profiles[0].Native.Environment=nil}},
+    }
+    good,_:=json.Marshal(isolationFixture());if _,err:=parseIsolation(good);err!=nil{t.Fatal(err)}
+    for _,tc:=range cases{t.Run(tc.name,func(t *testing.T){d:=isolationFixture();tc.change(&d);data,_:=json.Marshal(d);if _,err:=parseIsolation(data);err!=ErrIsolation{t.Fatal(err)}})}
+}
+func TestIsolationNeverFallsBackToCurrentUID(t *testing.T){
+    if os.Geteuid()==0{t.Skip("this denial test requires non-root")}
+    if _,err:=LoadIsolatedPolicy("/nonexistent/policy.json");err!=ErrIsolation{t.Fatal(err)}
+    policy:=&IsolatedPolicy{controlUID:uint32(os.Getuid()),profiles:map[string]IsolatedProfile{}}
+    if _,err:=policy.Start(identity.Principal{},"00000000-0000-4000-8000-000000000001",adapter.Plan{},80,24);err!=ErrIsolation{t.Fatal(err)}
+}
+func TestIsolationRejectsUserWritablePaths(t *testing.T){
+    root:=t.TempDir();if rootPath(root,true)!=ErrIsolation{t.Fatal("unprivileged directory accepted")}
+}
+
+func TestIsolationConfigurationPathsArePrincipalAndTypeBound(t *testing.T){
+    for _,kind:=range []string{"pi","opencode"}{
+        t.Run(kind,func(t *testing.T){
+            d:=isolationFixture();n:=&d.Profiles[0].Native;n.Type=kind
+            key,suffix:="XDG_CONFIG_HOME",".xdg-config"
+            if kind=="pi"{key="PI_CODING_AGENT_DIR";suffix=".pi-config";n.PiEntry="/opt/agenux/pi.js";n.Bridge="/opt/agenux/bridge.ts"}
+            good:=key+"="+n.DataRoot+"/"+d.Profiles[0].Principal+"/"+suffix
+            for _,entry:=range []string{good,key+"=/other",key+"="+n.DataRoot+"/00000000-0000-4000-8000-000000000002/"+suffix}{
+                n.Environment=append(n.Environment,entry);raw,_:=json.Marshal(d);_,err:=parseIsolation(raw)
+                if entry==good&&err!=nil{t.Fatal(err)};if entry!=good&&err!=ErrIsolation{t.Fatalf("cross-identity configuration accepted: %v",err)}
+                n.Environment=n.Environment[:len(n.Environment)-1]
+            }
+            wrong:="PI_CODING_AGENT_DIR";if kind=="pi"{wrong="XDG_CONFIG_HOME"}
+            n.Environment=append(n.Environment,wrong+"="+n.DataRoot+"/"+d.Profiles[0].Principal+"/"+suffix);raw,_:=json.Marshal(d)
+            if _,err:=parseIsolation(raw);err!=ErrIsolation{t.Fatal("wrong adapter configuration accepted",err)}
+        })
+    }
+}

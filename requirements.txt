@@ -1,0 +1,16 @@
+# Agenux installation requirements. Use one entry per line. Lines starting with # are comments.
+
+[agent]
+# Install the latest release by default. To pin a version, replace the next line with pi-agent==X.Y.Z.
+pi-agent
+
+[skills]
+# Optional. Use a directory containing SKILL.md or a GitHub skill URL. Relative paths are resolved from this file.
+# ./skills/example-skill
+
+# https://github.com/openai/skills/tree/main/skills/.system/skill-creator
+# https://github.com/OWNER/REPO#skill-name
+
+[plugins]
+# Install the skills provided by the selected marketplace plugin.
+# https://github.com/OWNER/MARKETPLACE#plugin-name

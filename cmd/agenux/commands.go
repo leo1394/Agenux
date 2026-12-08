@@ -1,0 +1,59 @@
+package main
+
+import (
+    "errors"
+    "fmt"
+    "os"
+    "path/filepath"
+    "regexp"
+)
+
+const commandHelp = `Usage: agenux [--instance NAME] COMMAND
+
+  upgrade
+  instances [--json] [--accessible]
+  service start [--type subsystem|stdio] [--agent TYPE] [--mfa]
+  service stop [--forever] | restart | status | logs [--follow]
+  service uninstall (legacy only)
+  deployment preflight|unit|management-binding --config ROOT_OWNED_JSON
+  installation preflight|apply|recover|rollback --plan ROOT_OWNED_JSON
+  mfa enroll | status | rotate
+  runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]
+  agent [ARGS...]
+  session new | list | attach ID [--control] | stop ID
+  session discover | import CANDIDATE_ID
+  session external list | attach TARGET_ID [--control]
+
+Place --instance NAME before COMMAND; omitted means default. instances lists all registered instances.
+--subsystem and --stdio are aliases for --type subsystem and --type stdio.
+Service management uses saved settings and requires sudo for changes.
+Start without flags starts the registered service and enables boot startup.
+Production installation changes use a pinned installation plan; legacy flags are refused.
+Stop is temporary; stop --forever also disables boot startup. Uninstall preserves data.
+Legacy installation flags configure MFA. Registered start/restart preserve saved MFA.
+MFA enroll preserves an existing key. Only mfa rotate replaces it.
+Use --help after service or mfa for deployment options.
+`
+
+func commandArgs(args []string)([]string,error){
+    if len(args)>0 && args[0]=="--instance" {
+        if len(args)<3||!regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`).MatchString(args[1]){return nil,errors.New("usage: agenux --instance NAME COMMAND")}
+        name:=args[1]
+        if err:=os.Setenv("AGENUX_INSTANCE",name);err!=nil{return nil,err}
+        args=args[2:]
+        if name!="default" && args[0]!="service" && args[0]!="mfa" && args[0]!="agent" && os.Getenv("AGENUX_HOME")=="" {
+            home,err:=os.UserHomeDir();if err!=nil{return nil,err}
+            if err=os.Setenv("AGENUX_HOME",filepath.Join(home,".local","share","agenux-instances",name,"state"));err!=nil{return nil,err}
+        }
+    }
+    if len(args)==0||args[0]=="--help"||args[0]=="help"||args[0]=="-h"{fmt.Print(commandHelp);return nil,nil}
+    switch args[0] {
+    case "runtime":
+        if len(args)==2&&(args[1]=="--help"||args[1]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]");return nil,nil}
+        if len(args)<2||args[1]!="install"{return nil,errors.New("usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]")}
+        if len(args)==3&&(args[2]=="--help"||args[2]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]");return nil,nil}
+    case "install","pi","mfa-enroll":
+        return nil,errors.New("removed command; use runtime install, agent, or mfa enroll (see agenux --help)")
+    }
+    return args,nil
+}

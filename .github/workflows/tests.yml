@@ -1,0 +1,120 @@
+name: brew test-bot
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    paths:
+      - .github/homebrew-brew.commit
+      - .github/workflows/publish.yml
+      - .github/workflows/tests.yml
+      - Formula/**
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  test-bot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+        include:
+          - os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew@sha256:c826e71785c100d24779724e3b92fde9955421f2bcd1e99aa0246b5a7176b1ec
+              options: --privileged
+    runs-on: ${{ matrix.os }}
+    container: ${{ fromJSON(toJSON(matrix.container)) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@fd832223f9f99ebf0244dd20658680e5d4aca049 # 2026.08.03.2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check out the Agenux tap
+        run: |
+          brew tap "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          tap_path=$(brew --repo "$GITHUB_REPOSITORY")
+          git -C "$tap_path" fetch origin "$GITHUB_REF"
+          [[ "$(git -C "$tap_path" rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          git -C "$tap_path" checkout --detach FETCH_HEAD
+
+      - name: Pin Homebrew
+        id: homebrew-pin
+        run: |
+          tap_path=$(brew --repo "$GITHUB_REPOSITORY")
+          pin_file="$tap_path/.github/homebrew-brew.commit"
+          [[ -f "$pin_file" ]]
+          brew_commit=$(tr -d '[:space:]' < "$pin_file")
+          [[ "$brew_commit" =~ ^[0-9a-f]{40}$ ]]
+          brew_repository=$(brew --repo)
+          if [[ "$(git -C "$brew_repository" rev-parse --is-shallow-repository)" == "true" ]]; then
+            git -C "$brew_repository" fetch --quiet --unshallow --tags origin
+          else
+            git -C "$brew_repository" fetch --quiet --tags origin
+          fi
+          git -C "$brew_repository" fetch --quiet origin "$brew_commit"
+          git -C "$brew_repository" checkout --quiet --force -B main "$brew_commit"
+          git -C "$brew_repository" update-ref refs/remotes/origin/main "$brew_commit"
+          [[ "$(git -C "$brew_repository" rev-parse HEAD)" == "$brew_commit" ]]
+          [[ "$(git -C "$brew_repository" rev-parse refs/remotes/origin/main)" == "$brew_commit" ]]
+          git -C "$brew_repository" describe --tags --abbrev=0 "$brew_commit" >/dev/null
+          gems_hash=$(shasum -a 256 \
+            "$brew_repository/Library/Homebrew/Gemfile.lock" | awk '{print $1}')
+          echo "commit=$brew_commit" >> "$GITHUB_OUTPUT"
+          echo "gems-hash=$gems_hash" >> "$GITHUB_OUTPUT"
+          echo 'HOMEBREW_NO_AUTO_UPDATE=1' >> "$GITHUB_ENV"
+
+      - name: Cache Homebrew Bundler RubyGems
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.set-up-homebrew.outputs.gems-path }}
+          key: ${{ matrix.os }}-rubygems-${{ steps.homebrew-pin.outputs.commit }}-${{ steps.homebrew-pin.outputs.gems-hash }}
+
+      - name: Clean up before test-bot
+        env:
+          EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
+        run: |
+          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
+          brew test-bot --only-cleanup-before
+
+      - name: Set up test-bot
+        env:
+          EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
+        run: |
+          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
+          brew test-bot --only-setup
+
+      - name: Test tap syntax
+        env:
+          EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
+        run: |
+          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
+          brew test-bot --only-tap-syntax
+
+      - name: Test formulae
+        if: github.event_name == 'pull_request'
+        env:
+          EXPECTED_HOMEBREW_SHA: ${{ steps.homebrew-pin.outputs.commit }}
+        run: |
+          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
+          brew test-bot --only-formulae --keep-old leo1394/agenux/agenux
+
+      - name: Upload bottles as artifact
+        if: success() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bottles_${{ matrix.os }}
+          path: '*.bottle.*'
+          if-no-files-found: error

@@ -1,0 +1,59 @@
+//go:build darwin || linux
+
+package execution
+
+import (
+    "agenux-cli/internal/adapter"
+    "agenux-cli/internal/extension"
+    "bufio"
+    "bytes"
+    "context"
+    "encoding/binary"
+    "encoding/json"
+    "io"
+    "net"
+    "os"
+    "os/exec"
+    "reflect"
+    "syscall"
+    "time"
+)
+type ExtensionRequest struct{Method string `json:"method"`;Query string `json:"query,omitempty"`;Name string `json:"name,omitempty"`;Source string `json:"source,omitempty"`}
+type extensionWorker struct{Request ExtensionRequest;Profile adapter.Profile;Home string}
+type extensionReply struct{Result json.RawMessage `json:"result,omitempty"`;Error string `json:"error,omitempty"`}
+func validExtension(r *ExtensionRequest)bool{if r==nil{return false};switch r.Method{case "skill.search":return r.Query!=""&&len(r.Query)<=512&&r.Name==""&&r.Source=="";case "skill.install":return r.Query==""&&len(r.Name)>0&&len(r.Name)<=64&&len(r.Source)>0&&len(r.Source)<=140;case "composer.catalog":return r.Query==""&&r.Name==""&&r.Source==""};return false}
+// RunExtensionWorker is always entered after dropping the execution identity.
+func RunExtensionWorker(input io.Reader,output io.Writer)error{
+    if os.Geteuid()==0{return ErrIsolation};var spec extensionWorker;decoder:=json.NewDecoder(io.LimitReader(input,65537));decoder.DisallowUnknownFields();if decoder.Decode(&spec)!=nil||decoder.Decode(new(any))!=io.EOF||!validExtension(&spec.Request)||spec.Profile.Type!="pi"||ownedHome(spec.Home,uint32(os.Geteuid()))!=nil{return ErrIsolation}
+    ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel();var result any;var err error
+    switch spec.Request.Method{case "skill.search":var rows []extension.Skill;rows,err=extension.Search(ctx,spec.Request.Query,extension.Fetch);result=map[string]any{"skills":rows};case "skill.install":var row extension.Skill;row,err=extension.Install(ctx,spec.Home,spec.Request.Name,spec.Request.Source,extension.Fetch);result=map[string]string{"name":row.Name};case "composer.catalog":result,err=piComposer(ctx,spec.Profile,spec.Home)}
+    reply:=extensionReply{};if err!=nil{reply.Error="NATIVE_EXTENSION_UNAVAILABLE"}else{reply.Result,err=json.Marshal(result);if err!=nil||len(reply.Result)>524288{return ErrIsolation}};return json.NewEncoder(output).Encode(reply)
+}
+func piComposer(parent context.Context,profile adapter.Profile,home string)(any,error){
+    skills,err:=extension.Installed(home);if err!=nil{return nil,err};ctx,cancel:=context.WithTimeout(parent,15*time.Second);defer cancel()
+    args:=[]string{profile.PiEntry,"--mode","rpc","--no-session","--no-extensions","--no-skills","--no-builtin-tools"};for _,path:=range skills{args=append(args,"--skill",path)}
+    command:=exec.CommandContext(ctx,profile.Executable,args...);command.Dir=home;command.Env=append([]string{},profile.Environment...);command.WaitDelay=time.Second;command.Stderr=io.Discard
+    stdout,err:=command.StdoutPipe();if err!=nil{return nil,err};stdin,err:=command.StdinPipe();if err!=nil{stdout.Close();return nil,err};if err=command.Start();err!=nil{stdin.Close();stdout.Close();return nil,err};defer func(){cancel();stdin.Close();stdout.Close();command.Wait()}();if _,err=io.WriteString(stdin,"{\"type\":\"get_available_models\"}\n{\"type\":\"get_commands\"}\n");err!=nil{return nil,err}
+    scanner:=bufio.NewScanner(io.LimitReader(stdout,2097153));scanner.Buffer(make([]byte,4096),524289);result:=map[string]any{}
+    for scanner.Scan(){var response struct{Type,Command string;Success bool;Data struct{Models []struct{Provider,ID,Name string};Commands []struct{Name,Description,Source string}}};if json.Unmarshal(scanner.Bytes(),&response)!=nil{return nil,ErrIsolation};if response.Type!="response"{continue};if !response.Success{return nil,ErrIsolation}
+        switch response.Command{case "get_available_models":rows:=[]map[string]string{};if len(response.Data.Models)>2000{return nil,ErrIsolation};for _,model:=range response.Data.Models{if len(model.Provider)+len(model.ID)+len(model.Name)>1024{return nil,ErrIsolation};rows=append(rows,map[string]string{"provider":model.Provider,"id":model.ID,"name":model.Name})};result["models"]=rows
+        case "get_commands":rows:=[]map[string]string{};if len(response.Data.Commands)>1024{return nil,ErrIsolation};for _,skill:=range response.Data.Commands{if skill.Source=="skill"{if len(skill.Name)+len(skill.Description)>8192{return nil,ErrIsolation};rows=append(rows,map[string]string{"name":skill.Name,"description":skill.Description})}};result["skills"]=rows}
+        if len(result)==2{return result,nil}
+    };return nil,ErrIsolation
+}
+func(p *IsolatedPolicy)runExtension(ctx context.Context,request BrokerRequest)(extensionReply,error){
+    empty:=extensionReply{};profile,ok:=p.profiles[request.Principal]
+    if !ok||profile.Native.Type!="pi"||!validExtension(request.Extension)||request.Session!=""||request.Run!=nil||request.Task!=nil||request.Before!=nil||request.External!=nil||request.ProjectID!=""||request.Rows!=0||request.Cols!=0||!reflect.DeepEqual(request.Plan,adapter.Plan{}){return empty,ErrIsolation}
+    if ownedHome(profile.Home,profile.UID)!=nil||rootPath(profile.Native.Executable,false)!=nil||rootPath(profile.Native.PiEntry,false)!=nil{return empty,ErrIsolation};worker,err:=os.Executable();if err!=nil||rootPath(worker,false)!=nil{return empty,ErrIsolation}
+    ctx,cancel:=context.WithTimeout(ctx,95*time.Second);defer cancel();raw,_:=json.Marshal(extensionWorker{*request.Extension,profile.Native,profile.Home});command:=exec.CommandContext(ctx,worker,"--native-extension");command.Dir=profile.Home;command.Env=append([]string{},profile.Native.Environment...);command.Stdin=bytes.NewReader(raw);command.WaitDelay=time.Second
+    command.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}}
+    captured:=&taskOutput{limit:524288,cancel:cancel};command.Stdout=taskWriter{captured,true};command.Stderr=taskWriter{captured,false};if command.Run()!=nil||captured.overflow{return empty,ErrIsolation};var reply extensionReply;if json.Unmarshal(captured.stdout.Bytes(),&reply)!=nil||(reply.Error!=""&&reply.Error!="NATIVE_EXTENSION_UNAVAILABLE"){return empty,ErrIsolation};return reply,nil
+}
+func serveExtension(conn *net.UnixConn,policy *IsolatedPolicy,request BrokerRequest)error{
+    ctx,cancel:=context.WithTimeout(context.Background(),100*time.Second);defer cancel();conn.SetReadDeadline(time.Time{});done:=make(chan struct{});go func(){defer close(done);var extra [1]byte;conn.Read(extra[:]);cancel()}();defer func(){conn.Close();<-done}()
+    reply,err:=policy.runExtension(ctx,request);if err!=nil{reply=extensionReply{Error:"NATIVE_EXTENSION_UNAVAILABLE"}};raw,_:=json.Marshal(reply);conn.SetWriteDeadline(time.Now().Add(5*time.Second));if binary.Write(conn,binary.BigEndian,uint32(len(raw)))!=nil{return ErrIsolation};_,err=conn.Write(raw);return err
+}
+func CallIsolatedExtension(ctx context.Context,socket,principal string,request ExtensionRequest)(json.RawMessage,error){
+    if !validExtension(&request){return nil,ErrIsolation};conn,err:=connectBroker(ctx,socket);if err!=nil{return nil,err};defer conn.Close();conn.SetDeadline(time.Now().Add(105*time.Second));done:=make(chan struct{});defer close(done);go func(){select{case <-ctx.Done():conn.Close();case <-done:}}()
+    if writeTaskFrame(conn,BrokerRequest{Version:1,Operation:"extension",Principal:principal,Extension:&request})!=nil{return nil,ErrIsolation};var size uint32;if binary.Read(conn,binary.BigEndian,&size)!=nil||size==0||size>524288{return nil,ErrIsolation};raw:=make([]byte,size);if _,err=io.ReadFull(conn,raw);err!=nil{return nil,ErrIsolation};var reply extensionReply;if json.Unmarshal(raw,&reply)!=nil||reply.Error!=""||len(reply.Result)==0{return nil,ErrIsolation};return reply.Result,nil
+}

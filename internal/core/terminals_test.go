@@ -1,0 +1,62 @@
+package core
+
+import (
+    "agenux-cli/internal/execution"
+    "agenux-cli/internal/identity"
+    "context"
+    "encoding/json"
+    "os/exec"
+    "testing"
+    "time"
+)
+
+func terminalFixture(t *testing.T)(*Server,identity.Principal){
+    s,p:=fixture(t);dir:=t.TempDir()
+    s.terminals=&terminalRegistry{jobs:map[string]*execution.Managed{},launch:func(ctx context.Context,owner identity.Principal,sid string,cols,rows int,catalog string)(*execution.Managed,error){
+        cmd:=exec.Command("/bin/cat");cmd.Dir=dir;cmd.Env=[]string{"TERM=xterm-256color"}
+        pty,err:=execution.StartLocalPTY(cmd,cols,rows);if err!=nil{return nil,err}
+        job,err:=execution.Manage(pty,catalog);if err!=nil{pty.Stop();pty.Wait();return nil,err};job.Ready();return job,nil
+    }}
+    return s,p
+}
+func TestTerminalRPCScopeDetachAndStop(t *testing.T){
+    s,owner:=terminalFixture(t);peer,done:=connect(t,s,context.Background());c:=rpc(peer)
+    if got:=errorMessage(t,c.call(t,"terminal.open",map[string]any{}));got!="Initialize first"{t.Fatal(got)}
+    now:=time.Now();authenticated(t,c,now)
+    response:=c.call(t,"session.open",map[string]any{});var selected struct{SessionID string};json.Unmarshal(response["result"],&selected)
+    foreign:=owner;foreign.ID="00000000-0000-4000-8000-000000000099";fid,err:=s.sessions.Open(foreign);if err!=nil{t.Fatal(err)}
+    for _,id:=range []string{fid,"00000000-0000-4000-8000-000000000098"}{if got:=errorMessage(t,c.call(t,"terminal.open",map[string]any{"sessionId":id,"mode":"view","cols":80,"rows":24}));got!="SESSION_NOT_FOUND"{t.Fatal(got)}}
+    response=c.call(t,"terminal.open",map[string]any{"sessionId":selected.SessionID,"mode":"control","cols":80,"rows":24})
+    var attached struct{AttachmentID string;Epoch uint64;RunID string};if json.Unmarshal(response["result"],&attached)!=nil||attached.AttachmentID==""{t.Fatal("open failed",string(response["error"]))}
+    if got:=errorMessage(t,c.call(t,"terminal.input",map[string]any{"sessionId":selected.SessionID,"attachmentId":"spoof","epoch":attached.Epoch,"data":"eAo="}));got!="SESSION_NOT_FOUND"{t.Fatal(got)}
+    if got:=errorMessage(t,c.call(t,"terminal.input",map[string]any{"sessionId":selected.SessionID,"attachmentId":attached.AttachmentID,"epoch":nil,"data":"eAo="}));got!="INVALID_TERMINAL_PARAMS"{t.Fatal(got)}
+    if got:=errorMessage(t,c.call(t,"session.delete",map[string]any{"sessionId":selected.SessionID}));got!="Session busy"{t.Fatal(got)}
+    peer.Close();select{case <-done:case <-time.After(5*time.Second):t.Fatal("EOF detach hung")}
+    job:=s.terminals.jobs[owner.ID+":"+selected.SessionID];if snap:=job.Snapshot();snap.Attachments!=0||snap.Finished{t.Fatal("EOF killed execution",snap)}
+    peer2,_:=connect(t,s,context.Background());second:=rpc(peer2);authenticated(t,second,now.Add(30*time.Second))
+    second.call(t,"session.resume",map[string]any{"sessionId":selected.SessionID})
+    response=second.call(t,"terminal.open",map[string]any{"sessionId":selected.SessionID,"mode":"view","cols":80,"rows":24})
+    var resumed struct{AttachmentID string;RunID string;Epoch uint64};json.Unmarshal(response["result"],&resumed)
+    if resumed.RunID!=attached.RunID||resumed.AttachmentID==attached.AttachmentID{t.Fatal("binding changed incorrectly")}
+    if got:=errorMessage(t,second.call(t,"terminal.input",map[string]any{"sessionId":selected.SessionID,"attachmentId":resumed.AttachmentID,"epoch":resumed.Epoch,"data":"eAo="}));got!="READ_ONLY_ATTACHMENT"{t.Fatal(got)}
+    response=second.call(t,"session.stop",map[string]any{"sessionId":selected.SessionID});if string(response["result"])!="{}"{t.Fatal(string(response["error"]))}
+    response=second.call(t,"session.delete",map[string]any{"sessionId":selected.SessionID});if string(response["result"])!="{}"{t.Fatal(string(response["error"]))}
+}
+
+func TestTerminalRPCOccupiedViewAndTakeover(t *testing.T){
+    s,_:=terminalFixture(t);aPeer,_:=connect(t,s,context.Background());a:=rpc(aPeer);now:=time.Now();authenticated(t,a,now)
+    var opened struct{SessionID string};json.Unmarshal(a.call(t,"session.open",map[string]any{})["result"],&opened)
+    var first struct{AttachmentID string;Epoch uint64;Role string}
+    json.Unmarshal(a.call(t,"terminal.open",map[string]any{"sessionId":opened.SessionID,"mode":"control","cols":80,"rows":24})["result"],&first)
+    bPeer,_:=connect(t,s,context.Background());b:=rpc(bPeer);authenticated(t,b,now.Add(30*time.Second));b.call(t,"session.resume",map[string]any{"sessionId":opened.SessionID})
+    var second struct{AttachmentID string;Epoch uint64;Role string;Cols,Rows int}
+    json.Unmarshal(b.call(t,"terminal.open",map[string]any{"sessionId":opened.SessionID,"mode":"control","cols":100,"rows":30})["result"],&second)
+    if second.Role!="view"||second.Cols!=80||second.Rows!=24{t.Fatal(second)}
+    result:=b.call(t,"terminal.control.acquire",map[string]any{"sessionId":opened.SessionID,"attachmentId":second.AttachmentID,"expectedEpoch":second.Epoch,"takeover":true})
+    var taken struct{Role string;Epoch uint64};json.Unmarshal(result["result"],&taken)
+    if taken.Role!="control"||taken.Epoch!=first.Epoch+1{t.Fatal(taken,string(result["error"]))}
+    if got:=errorMessage(t,a.call(t,"terminal.input",map[string]any{"sessionId":opened.SessionID,"attachmentId":first.AttachmentID,"epoch":first.Epoch,"data":"eAo="}));got!="STALE_CONTROL"{t.Fatal(got)}
+    if got:=errorMessage(t,a.call(t,"terminal.input",map[string]any{"sessionId":opened.SessionID,"attachmentId":first.AttachmentID,"epoch":taken.Epoch,"data":"eAo="}));got!="READ_ONLY_ATTACHMENT"{t.Fatal(got)}
+    result=b.call(t,"terminal.resize",map[string]any{"sessionId":opened.SessionID,"attachmentId":second.AttachmentID,"epoch":taken.Epoch,"cols":100,"rows":30})
+    if string(result["result"])!="{}"{t.Fatal(string(result["error"]))}
+}
