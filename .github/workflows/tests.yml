@@ -46,6 +46,8 @@ jobs:
         run: |
           brew tap "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           tap_path=$(brew --repo "$GITHUB_REPOSITORY")
+          # test-bot reads origin/main when inspecting the tap baseline.
+          git -C "$tap_path" fetch origin refs/heads/master:refs/remotes/origin/main
           git -C "$tap_path" fetch origin "$GITHUB_REF"
           [[ "$(git -C "$tap_path" rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
           git -C "$tap_path" checkout --detach FETCH_HEAD
