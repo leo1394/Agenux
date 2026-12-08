@@ -25,7 +25,7 @@ class Agenux < Formula
   end
 
   test do
-    assert_match "agenux 0.1.1", shell_output("#{bin}/agenux --version")
+    assert_match "agenux 0.1.2", shell_output("#{bin}/agenux --version")
     assert_match "runtime install", shell_output("#{bin}/agenux --help")
     assert_path_exists libexec/"agenux/requirements.txt"
     assert_predicate bin/"agenux-install", :executable?

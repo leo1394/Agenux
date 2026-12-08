@@ -119,7 +119,7 @@ func (s *Server) ServeConnection(ctx context.Context,peer *net.UnixConn)error{
     reader:=transport.NewReader(peer);writer:=transport.NewWriter(peer)
     var writeMu sync.Mutex
     send:=func(message any)error{writeMu.Lock();defer writeMu.Unlock();frame,err:=json.Marshal(message);if err!=nil{return err};if err=peer.SetWriteDeadline(time.Now().Add(5*time.Second));err!=nil{return err};err=writer.WriteFrame(frame);if err!=nil{peer.Close()};return err}
-    terminalPeer,err:=newTerminalPeer(func(method string,params any)error{return send(map[string]any{"jsonrpc":"2.0","method":method,"params":params})});if err!=nil{return err};defer terminalPeer.detach()
+    terminalPeer,err:=newTerminalPeer(func(method string,params any)error{return send(map[string]any{"jsonrpc":"2.0","method":method,"params":params})});if err!=nil{return err};defer terminalPeer.detach();if s.terminals!=nil{defer s.terminals.ownerDisconnected(terminalPeer.id)}
     calls,err:=newClientCalls(auth,send);if err!=nil{return err};terminalPeer.calls=calls
     s.mu.Lock();s.toolClients[terminalPeer.id]=calls;s.mu.Unlock()
     defer func(){calls.bind(nil);s.mu.Lock();delete(s.toolClients,terminalPeer.id);s.mu.Unlock()}()
@@ -157,14 +157,19 @@ func (s *Server) ServeConnection(ctx context.Context,peer *net.UnixConn)error{
             if json.Unmarshal(raw,&params)!=nil||params==nil{return transport.ErrInvalidFrame}
         }
         var result any;var callErr error
-        if s.nativeTurn!=nil&&(method=="message/send"||method=="task.send"){
+        if method=="session.open"&&len(params["exclusive"])>0&&string(params["exclusive"])!="false"{
+            if string(params["exclusive"])!="true"{callErr=errTerminalParams}else{result,callErr=s.openExclusive(auth,terminalPeer,params)}
+        }else if (method=="session.rename"||method=="session.archive"||method=="session.delete")&&s.terminals!=nil{
+            sid:=stringParam(params,"sessionId");callErr=s.checkSessionEdit(auth,terminalPeer,sid)
+            if callErr==nil{if method=="session.delete"{callErr=s.deleteTerminalSession(auth,sid);result=map[string]any{}}else{result,callErr=s.dispatch(auth,method,params)}}
+        }else if s.nativeTurn!=nil&&(method=="message/send"||method=="task.send"){
             peer.SetReadDeadline(time.Now().Add(11*time.Minute));result,callErr=s.turnCall(auth,terminalPeer,method,params)
         }else if s.tasks!=nil&&(strings.HasPrefix(method,"grant.")||strings.HasPrefix(method,"tasks.")||method=="delegated.call"){
             result,callErr=s.taskCall(auth,method,params)
         }else if s.terminals!=nil&&(strings.HasPrefix(method,"terminal.")||method=="session.stop"){
             result,callErr=s.terminalCall(auth,terminalPeer,method,params)
         }else{
-            if method=="session.delete"&&s.terminals!=nil{callErr=s.deleteTerminalSession(auth,stringParam(params,"sessionId"));result=map[string]any{}}else{result,callErr=s.dispatch(auth,method,params)}
+            result,callErr=s.dispatch(auth,method,params)
         }
         if callErr==nil{
             if method=="initialize"{var catalog any;json.Unmarshal(params["tools"],&catalog);canonical,_:=json.Marshal(catalog);terminalPeer.catalog=string(canonical)}
@@ -194,7 +199,7 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
     if method=="auth.verify"{return empty,auth.Authenticate(stringParam(p,"code"))}
     principal,err:=auth.Authorize();if err!=nil{return nil,err}
     switch method{
-    case "agent.info":return map[string]any{"instanceId":s.config.InstanceID,"instanceName":s.config.InstanceName,"platform":"a2x","type":s.config.AgentType,"name":"Agenux","version":"0.1.1-go","a2xVersion":1,"a2aVersion":"1.0.0","legacyA2aVersion":"0.3.0","principal":map[string]string{"id":principal.ID,"username":principal.Username},"capabilities":s.capabilities(),"methods":s.advertisedMethods()},nil
+    case "agent.info":return map[string]any{"instanceId":s.config.InstanceID,"instanceName":s.config.InstanceName,"platform":"a2x","type":s.config.AgentType,"name":"Agenux","version":"0.1.2-go","a2xVersion":1,"a2aVersion":"1.0.0","legacyA2aVersion":"0.3.0","principal":map[string]string{"id":principal.ID,"username":principal.Username},"capabilities":s.capabilities(),"methods":s.advertisedMethods()},nil
     case "skill.search","skill.install","composer.catalog":if s.extension==nil{return nil,errUnsupported};return s.extension(auth.Context(),principal,method,p)
     case "agent.status":return s.activityStatus(principal)
     case "project.list","project.create","project.archive","project.delete":return s.projectCall(auth.Context(),principal,method,p)
@@ -208,11 +213,11 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
         result:=[]map[string]any{}
         for _,row:=range rows{
             if row.Archived!=archived{continue}
-            count:=0;available:=true;state:="exited"
-            if s.terminals!=nil{s.terminals.mu.Lock();if job:=s.terminals.jobs[principal.ID+":"+row.ID];job!=nil{snapshot:=job.Snapshot();count=snapshot.Attachments;available=snapshot.Controller=="";if !snapshot.Finished{state="running"}};s.terminals.mu.Unlock()}
+            count:=0;exclusive:=false;available:=true;state:="exited"
+            if s.terminals!=nil{s.terminals.mu.Lock();if job:=s.terminals.jobs[principal.ID+":"+row.ID];job!=nil{snapshot:=job.Snapshot();count=snapshot.Attachments;available=snapshot.Controller=="";if !snapshot.Finished{state="running"}};exclusive=s.terminals.exclusive[principal.ID+":"+row.ID]!="";s.terminals.mu.Unlock()}
             project:="";if row.ProjectID!=""{v,e:=s.sessions.ProjectByID(principal,row.ProjectID);if e!=nil{return nil,e};project=v.Name}
             origin:="managed";if s.imports!=nil{found,e:=s.imports.Recorded(principal,row.ID);if e!=nil{return nil,e};if found{origin="external-history"}};if s.external!=nil{_,found,e:=s.external.Recorded(principal,row.ID);if e!=nil{return nil,e};if found{origin="external-service"}}
-            result=append(result,map[string]any{"project":project,"id":row.ID,"name":row.Name,"archived":row.Archived,"terminalAttached":count>0,"attachmentCount":count,"controlAvailable":available,"processState":state,"origin":origin})
+            result=append(result,map[string]any{"project":project,"id":row.ID,"name":row.Name,"archived":row.Archived,"terminalAttached":count>0,"attachmentCount":count,"exclusive":exclusive,"controlAvailable":available&&!exclusive,"processState":state,"origin":origin})
         }
         return map[string]any{"sessions":result},nil
     case "session.open":
@@ -231,7 +236,7 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
 }
 var errUnsupported=errors.New("METHOD_NOT_SUPPORTED")
 func safeError(err error)string{
-    for _,known:=range []error{execution.ErrPiTurnTransport,execution.ErrPiTurnProtocol,execution.ErrPiTurnProvider,execution.ErrPiTurnIncomplete,execution.ErrPiTurn,execution.ErrIsolation,adapter.ErrProfile,adapter.ErrBinding,adapter.ErrUncertain,adapter.ErrNative,adapter.ErrHistoryConfig,adapter.ErrHistorySource,adapter.ErrHistoryBusy,adapter.ErrImportUnsupported,adapter.ErrImportFailed,adapter.ErrImportDeleted,adapter.ErrImportConflict,adapter.ErrExternalConfig,adapter.ErrExternalIdentity,adapter.ErrExternalAuth,adapter.ErrExternalUnavailable,adapter.ErrExternalUnsupported,task.ErrA2AInput,task.ErrA2AContent,task.ErrA2ANotFound,task.ErrA2ATerminal,task.ErrA2ACancel,task.ErrA2APush,task.ErrA2AMethod,task.ErrDenied,task.ErrUnavailable,task.ErrRequest,task.ErrConflict,task.ErrLimit,identity.ErrInitialize,identity.ErrInitialized,identity.ErrAuthentication,identity.ErrRevoked,errProjectBusy,session.ErrProject,session.ErrProjectExists,session.ErrProjectPending,session.ErrProjectSessions,session.ErrNotFound,session.ErrArchived,errArchiveParams,session.ErrInvalidName,session.ErrLimit,errUnsupported,errTerminalParams,errBusy,terminal.ErrStale,terminal.ErrReadOnly,terminal.ErrCatalog,terminal.ErrInFlight,terminal.ErrDetached,terminal.ErrCursor,terminal.ErrRun,terminal.ErrMode,terminal.ErrConflict,terminal.ErrInput,terminal.ErrLimit,terminal.ErrDimensions,terminal.ErrNotFound}{if errors.Is(err,known){return known.Error()}}
+    for _,known:=range []error{errExclusive,execution.ErrPiTurnTransport,execution.ErrPiTurnProtocol,execution.ErrPiTurnProvider,execution.ErrPiTurnIncomplete,execution.ErrPiTurn,execution.ErrIsolation,adapter.ErrProfile,adapter.ErrBinding,adapter.ErrUncertain,adapter.ErrNative,adapter.ErrHistoryConfig,adapter.ErrHistorySource,adapter.ErrHistoryBusy,adapter.ErrImportUnsupported,adapter.ErrImportFailed,adapter.ErrImportDeleted,adapter.ErrImportConflict,adapter.ErrExternalConfig,adapter.ErrExternalIdentity,adapter.ErrExternalAuth,adapter.ErrExternalUnavailable,adapter.ErrExternalUnsupported,task.ErrA2AInput,task.ErrA2AContent,task.ErrA2ANotFound,task.ErrA2ATerminal,task.ErrA2ACancel,task.ErrA2APush,task.ErrA2AMethod,task.ErrDenied,task.ErrUnavailable,task.ErrRequest,task.ErrConflict,task.ErrLimit,identity.ErrInitialize,identity.ErrInitialized,identity.ErrAuthentication,identity.ErrRevoked,errProjectBusy,session.ErrProject,session.ErrProjectExists,session.ErrProjectPending,session.ErrProjectSessions,session.ErrNotFound,session.ErrArchived,errArchiveParams,session.ErrInvalidName,session.ErrLimit,errUnsupported,errTerminalParams,errBusy,terminal.ErrStale,terminal.ErrReadOnly,terminal.ErrCatalog,terminal.ErrInFlight,terminal.ErrDetached,terminal.ErrCursor,terminal.ErrRun,terminal.ErrMode,terminal.ErrConflict,terminal.ErrInput,terminal.ErrLimit,terminal.ErrDimensions,terminal.ErrNotFound}{if errors.Is(err,known){return known.Error()}}
     return "OPERATION_FAILED"
 }
 func validInitialize(p map[string]json.RawMessage)bool{

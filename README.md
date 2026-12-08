@@ -75,6 +75,8 @@ agenux --instance NAME session list
 agenux --instance NAME session attach ID
 ```
 
+Use `agenux session new --exclusive` or `janus connect DEVICE --exclusive` to create a session for a single controlling connection. Other authorized connections can watch the running terminal and read history. Only the creator can send input, take control, or stop the session. If the creator disconnects, a running terminal stays protected until its process exits. A Super Agent can check `terminalMultiplex.exclusiveSession` in `initialize` and request `{"exclusive":true}` in `session.open` on the same A2X connection.
+
 ## Architecture
 
 Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) on the agent host.

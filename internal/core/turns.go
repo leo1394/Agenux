@@ -34,6 +34,7 @@ func (s *Server) turnCall(auth *identity.Connection,peer *terminalPeer,method st
     if execution.ValidatePiTurn(&request)!=nil{return nil,errTerminalParams}
     r:=s.terminals;r.mu.Lock();key:=owner.ID+":"+sid
     if _,err=s.sessions.Usable(owner,sid);err!=nil{r.mu.Unlock();return nil,err}
+    if exclusive:=r.exclusive[key];exclusive!=""&&exclusive!=peer.id{r.mu.Unlock();return nil,errExclusive}
     if r.turns[key]!=nil{r.mu.Unlock();return nil,errBusy};if job:=r.jobs[key];job!=nil&&!job.Snapshot().Finished{r.mu.Unlock();return nil,errBusy}
     ctx,cancel:=context.WithCancel(auth.Context());turn:=&rpcTurn{sid:sid,cancel:cancel,done:make(chan struct{})};if r.turns==nil{r.turns=map[string]*rpcTurn{}};r.turns[key]=turn;r.mu.Unlock()
     peer.calls.bindTurn(turn)
