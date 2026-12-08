@@ -614,16 +614,16 @@ jobs:
             IFS=$'\t' read -r test_run_id test_status test_conclusion <<< "$test_run"
             [[ -n "$test_run_id" && "$test_status" == "completed" && "$test_conclusion" == "success" ]]
             verify_source_tag
-            [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
             PULL_REQUEST="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PULL_REQUEST"
+            [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
             GITHUB_SHA="$RECOVERY_BASE_SHA" brew pr-pull --debug --keep-old --clean \
               --no-cherry-pick --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
             exit 0
           fi
           verify_source_tag
           verify_normal_publication_state
-          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
           PULL_REQUEST="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PULL_REQUEST"
+          [[ "$(git -C "$(brew --repo)" rev-parse HEAD)" == "$EXPECTED_HOMEBREW_SHA" ]]
           brew pr-pull --debug --keep-old --tap="$GITHUB_REPOSITORY" --head-sha="$HEAD_SHA" "$PULL_REQUEST"
 
       - name: Push recovered bottle commit
