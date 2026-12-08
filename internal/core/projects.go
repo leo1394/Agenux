@@ -27,7 +27,7 @@ func (s *Server) projectCall(ctx context.Context,p identity.Principal,method str
     }
     project,e:=s.sessions.ProjectNamed(p,name);if e!=nil{return nil,e}
     rows,e:=s.sessions.List(p);if e!=nil{return nil,e}
-    if s.terminals!=nil{for _,row:=range rows{if row.ProjectID==project.ID{if s.terminals.turns[p.ID+":"+row.ID]!=nil{return nil,errProjectBusy};if job:=s.terminals.jobs[p.ID+":"+row.ID];job!=nil&&!job.Snapshot().Finished{return nil,errProjectBusy}}}}
+    if s.terminals!=nil{for _,row:=range rows{if row.ProjectID==project.ID{if s.terminals.exclusive[p.ID+":"+row.ID]!=""{return nil,errProjectBusy};if s.terminals.turns[p.ID+":"+row.ID]!=nil{return nil,errProjectBusy};if job:=s.terminals.jobs[p.ID+":"+row.ID];job!=nil&&!job.Snapshot().Finished{return nil,errProjectBusy}}}}
     if method=="project.archive"{archived,e:=archiveParam(params,true);if e!=nil{return nil,e};e=s.sessions.ArchiveProject(p,project.ID,archived);return map[string]any{"name":project.Name,"archived":archived},e}
     if method=="project.delete"{return map[string]any{},s.sessions.DeleteProject(p,project.ID)}
     return nil,session.ErrProject

@@ -45,6 +45,7 @@ type Summary struct {
     RunID string `json:"runId"`
     Cols int `json:"cols"`
     Rows int `json:"rows"`
+    ObserveOnly bool `json:"observeOnly,omitempty"`
     Ready bool `json:"ready"`
 }
 type OpenResult struct {

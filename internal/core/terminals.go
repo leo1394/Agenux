@@ -18,6 +18,7 @@ import (
 // production route remains disabled until an isolated adapter is implemented.
 type terminalRegistry struct {
     mu sync.Mutex
+    exclusive map[string]string
     jobs map[string]*execution.Managed
     turns map[string]*rpcTurn
     launch func(context.Context,identity.Principal,string,int,int,string)(*execution.Managed,error)
@@ -76,6 +77,10 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
     if _,err=s.sessions.Find(principal,sid);err!=nil{return nil,err}
     key:=principal.ID+":"+sid
     job:=r.jobs[key]
+    owner:=r.exclusive[key];observer:=owner!=""&&owner!=peer.id
+    if observer{
+        switch method{case "terminal.open","terminal.detach","terminal.read":default:return nil,errExclusive}
+    }
     if method=="session.stop"{
         if turn:=r.turns[key];turn!=nil{turn.cancel();r.mu.Unlock();select{case <-turn.done:case <-time.After(5*time.Second):r.mu.Lock();return nil,errBusy};r.mu.Lock()}
         if job!=nil{ctx,cancel:=context.WithTimeout(context.Background(),2*time.Second);defer cancel();job.Shutdown(ctx);select{case <-job.Done():case <-time.After(5*time.Second):return nil,errBusy}}
@@ -86,6 +91,12 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
         if r.turns[key]!=nil{return nil,errBusy}
         if _,err=s.sessions.Usable(principal,sid);err!=nil{return nil,err}
         var params terminal.OpenParams;if err=decodeParams(p,&params);err!=nil{return nil,err}
+        if observer{
+            if job==nil||job.Snapshot().Finished{return nil,errExclusive}
+            if params.Mode==nil{return nil,errExclusive}
+            if *params.Mode!="view"&&*params.Mode!="control"{return nil,terminal.ErrMode}
+            view:="view";params.Mode=&view
+        }
         if peer.job!=nil{if peer.job.Snapshot().Finished{peer.detach()}else{return nil,errBusy}}
         if job==nil||job.Snapshot().Finished{
             if params.AfterSeq>0{return nil,terminal.ErrRun}
@@ -95,7 +106,7 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
             job,err=r.launch(auth.Context(),principal,sid,params.Cols,params.Rows,peer.catalog);if err!=nil{return nil,err};r.jobs[key]=job
         }
         result,q,err:=job.Attach(peer.id,peer.catalog,params);if err!=nil{return nil,err}
-        peer.stream(auth.Context(),job,q,sid);return result,nil
+        result.ObserveOnly=observer;peer.stream(auth.Context(),job,q,sid);return result,nil
     }
     if job==nil||peer.job!=job||!job.Attached(peer.id)||stringParam(p,"attachmentId")!=peer.id{return nil,session.ErrNotFound}
     var control terminal.ControlParams;if err=decodeParams(p,&control);err!=nil{return nil,err}

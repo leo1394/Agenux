@@ -60,3 +60,29 @@ func TestTerminalRPCOccupiedViewAndTakeover(t *testing.T){
     result=b.call(t,"terminal.resize",map[string]any{"sessionId":opened.SessionID,"attachmentId":second.AttachmentID,"epoch":taken.Epoch,"cols":100,"rows":30})
     if string(result["result"])!="{}"{t.Fatal(string(result["error"]))}
 }
+
+func TestExclusiveSessionObserverCannotInterruptOwner(t *testing.T){
+    s,_:=terminalFixture(t);aPeer,done:=connect(t,s,context.Background());a:=rpc(aPeer)
+    now:=time.Now();authenticated(t,a,now)
+    var selected struct{SessionID string}
+    if err:=json.Unmarshal(a.call(t,"session.open",map[string]bool{"exclusive":true})["result"],&selected);err!=nil{t.Fatal(err)}
+    sid:=selected.SessionID
+    bPeer,_:=connect(t,s,context.Background());b:=rpc(bPeer);authenticated(t,b,now.Add(30*time.Second))
+    b.call(t,"session.resume",map[string]string{"sessionId":sid})
+    open:=map[string]any{"sessionId":sid,"mode":"control","cols":80,"rows":24}
+    if msg:=errorMessage(t,b.call(t,"terminal.open",open));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+    var owner,viewer struct{Role,AttachmentID string;Epoch uint64;ObserveOnly bool}
+    if err:=json.Unmarshal(a.call(t,"terminal.open",open)["result"],&owner);err!=nil||owner.Role!="control"{t.Fatal(owner,err)}
+    if err:=json.Unmarshal(b.call(t,"terminal.open",open)["result"],&viewer);err!=nil||viewer.Role!="view"||!viewer.ObserveOnly{t.Fatal(viewer,err)}
+    params:=map[string]any{"sessionId":sid,"attachmentId":viewer.AttachmentID,"expectedEpoch":viewer.Epoch,"takeover":true}
+    if result:=b.call(t,"terminal.read",params);result["result"]==nil{t.Fatal(result)}
+    for _,method:=range []string{"terminal.control.acquire","terminal.input","terminal.resize","session.stop","session.archive","session.delete","session.rename"}{
+        if msg:=errorMessage(t,b.call(t,method,params));msg!="SESSION_OBSERVE_ONLY"{t.Fatalf("%s: %s",method,msg)}
+    }
+    released:=a.call(t,"terminal.control.release",map[string]any{"sessionId":sid,"attachmentId":owner.AttachmentID,"epoch":owner.Epoch})
+    if released["result"]==nil{t.Fatal(released)}
+    params["expectedEpoch"]=owner.Epoch+1;params["takeover"]=false
+    if msg:=errorMessage(t,b.call(t,"terminal.control.acquire",params));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+    aPeer.Close();<-done
+    if msg:=errorMessage(t,b.call(t,"session.stop",params));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+}

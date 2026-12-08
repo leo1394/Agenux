@@ -20,7 +20,7 @@ const commandHelp = `Usage: agenux [--instance NAME] COMMAND
   mfa enroll | status | rotate
   runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]
   agent [ARGS...]
-  session new | list | attach ID [--control] | stop ID
+  session new [--exclusive] | list | attach ID [--control] | stop ID
   session discover | import CANDIDATE_ID
   session external list | attach TARGET_ID [--control]
 

@@ -75,6 +75,8 @@ agenux --instance NAME session list
 agenux --instance NAME session attach ID
 ```
 
+使用 `agenux session new --exclusive` 或 `janus connect DEVICE --exclusive` 创建独占会话。其他已授权连接可以观测运行中的终端、读取历史；只有创建连接可以输入、获取控制权或停止会话。创建连接断开后，运行中的终端仍受保护，直到进程退出。Super Agent 可在 `initialize` 响应中确认 `terminalMultiplex.exclusiveSession`，再通过同一条 A2X 连接调用 `session.open` 并传入 `{"exclusive":true}`。
+
 ## 架构
 
 Agenux 是 [Agent-to-Execution（A2X）协议](https://github.com/leo1394/A2X) 的服务端实现，运行在 Agent 所在的主机上。
