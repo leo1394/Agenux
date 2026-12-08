@@ -27,9 +27,9 @@ jobs:
             tar -C "$payload" -czf "dist/agenux_${version}_linux_${arch}.tar.gz" bin libexec LICENSE NOTICE
           done
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum agenux_*.tar.gz > SHA256SUMS
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS
+            gh release upload "$GITHUB_REF_NAME" agenux_*.tar.gz SHA256SUMS
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.tar.gz SHA256SUMS
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes agenux_*.tar.gz SHA256SUMS
           fi

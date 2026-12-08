@@ -578,8 +578,8 @@ jobs:
             [[ "$release_name" =~ ^agenux-[0-9]+\.[0-9]+\.[0-9]+$ ]]
             [[ "$release_name" == "$RELEASE_NAME" ]]
             [[ "$head_branch" == "bottle/$release_name" ]]
-            git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb" | grep -Fqx \
-              "    root_url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$release_name\""
+            git -C "$tap_path" show "$HEAD_SHA:Formula/agenux.rb" | grep -Fx \
+              "    root_url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$release_name\"" >/dev/null
             release_error="$RUNNER_TEMP/agenux-release-check.err"
             umask 077
             if gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$release_name" \
