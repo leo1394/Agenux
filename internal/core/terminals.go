@@ -18,6 +18,7 @@ import (
 // production route remains disabled until an isolated adapter is implemented.
 type terminalRegistry struct {
     mu sync.Mutex
+    recovery map[string]ownerRecovery
     exclusive map[string]string
     jobs map[string]*execution.Managed
     turns map[string]*rpcTurn

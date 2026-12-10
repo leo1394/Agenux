@@ -64,7 +64,7 @@ func TestTerminalRPCOccupiedViewAndTakeover(t *testing.T){
 func TestExclusiveSessionObserverCannotInterruptOwner(t *testing.T){
     s,_:=terminalFixture(t);aPeer,done:=connect(t,s,context.Background());a:=rpc(aPeer)
     now:=time.Now();authenticated(t,a,now)
-    var selected struct{SessionID string}
+    var selected struct{SessionID,RecoveryToken string}
     if err:=json.Unmarshal(a.call(t,"session.open",map[string]bool{"exclusive":true})["result"],&selected);err!=nil{t.Fatal(err)}
     sid:=selected.SessionID
     bPeer,_:=connect(t,s,context.Background());b:=rpc(bPeer);authenticated(t,b,now.Add(30*time.Second))
@@ -83,6 +83,14 @@ func TestExclusiveSessionObserverCannotInterruptOwner(t *testing.T){
     if released["result"]==nil{t.Fatal(released)}
     params["expectedEpoch"]=owner.Epoch+1;params["takeover"]=false
     if msg:=errorMessage(t,b.call(t,"terminal.control.acquire",params));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+    proof:=map[string]string{"sessionId":sid,"recoveryToken":selected.RecoveryToken}
+    if len(selected.RecoveryToken)!=43{t.Fatal("missing recovery credential")}
+    if msg:=errorMessage(t,b.call(t,"session.recover",proof));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
     aPeer.Close();<-done
     if msg:=errorMessage(t,b.call(t,"session.stop",params));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+    if msg:=errorMessage(t,b.call(t,"session.recover",map[string]string{"sessionId":sid,"recoveryToken":sid}));msg!="SESSION_OBSERVE_ONLY"{t.Fatal(msg)}
+    var rotated struct{SessionID,RecoveryToken string}
+    if err:=json.Unmarshal(b.call(t,"session.recover",proof)["result"],&rotated);err!=nil||rotated.SessionID!=sid||len(rotated.RecoveryToken)!=43||rotated.RecoveryToken==selected.RecoveryToken{t.Fatal("recovery did not rotate")}
+    if err:=json.Unmarshal(b.call(t,"terminal.open",open)["result"],&owner);err!=nil||owner.Role!="control"{t.Fatal("control not restored")}
+
 }

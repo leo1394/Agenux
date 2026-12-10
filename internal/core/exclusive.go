@@ -2,11 +2,39 @@ package core
 
 import (
     "agenux-cli/internal/identity"
+    "crypto/rand"
+    "crypto/sha256"
+    "crypto/subtle"
+    "encoding/base64"
     "encoding/json"
     "errors"
 )
 
 var errExclusive=errors.New("SESSION_OBSERVE_ONLY")
+
+func recoveryToken()(string,[32]byte,error){
+    var secret [32]byte
+    if _,err:=rand.Read(secret[:]);err!=nil{return "",[32]byte{},err}
+    token:=base64.RawURLEncoding.EncodeToString(secret[:])
+    return token,sha256.Sum256([]byte(token)),nil
+}
+
+func (s *Server) recoverExclusive(auth *identity.Connection,peer *terminalPeer,p map[string]json.RawMessage)(any,error){
+    principal,err:=auth.Authorize();if err!=nil{return nil,err}
+    r:=s.terminals;if r==nil{return nil,errUnsupported}
+    sid:=stringParam(p,"sessionId");token:=stringParam(p,"recoveryToken")
+    if len(p)!=2||len(token)!=43{return nil,errExclusive}
+    key:=principal.ID+":"+sid;digest:=sha256.Sum256([]byte(token))
+    r.mu.Lock();defer r.mu.Unlock()
+    saved,ok:=r.recovery[key]
+    if !ok||!saved.disconnected||subtle.ConstantTimeCompare(saved.digest[:],digest[:])!=1{return nil,errExclusive}
+    job:=r.jobs[key];if job==nil||job.Snapshot().Finished{return nil,errExclusive}
+    next,hash,err:=recoveryToken();if err!=nil{return nil,err}
+    r.exclusive[key]=peer.id;r.recovery[key]=ownerRecovery{digest:hash}
+    return map[string]string{"sessionId":sid,"recoveryToken":next},nil
+}
+
+type ownerRecovery struct{digest [32]byte;disconnected bool}
 
 // Ownership uses the server-generated connection ID. Attachment IDs supplied
 // by clients never grant ownership, even across connections of one principal.
@@ -14,10 +42,13 @@ func (s *Server) openExclusive(auth *identity.Connection,peer *terminalPeer,p ma
     principal,err:=auth.Authorize();if err!=nil{return nil,err}
     r:=s.terminals;if r==nil{return nil,errUnsupported}
     r.mu.Lock();defer r.mu.Unlock()
+    token,hash,err:=recoveryToken();if err!=nil{return nil,err}
     result,err:=s.dispatch(auth,"session.open",p);if err!=nil{return nil,err}
     key:=principal.ID+":"+result.(map[string]string)["sessionId"]
     if r.exclusive==nil{r.exclusive=map[string]string{}}
-    r.exclusive[key]=peer.id
+    if r.recovery==nil{r.recovery=map[string]ownerRecovery{}}
+    r.exclusive[key]=peer.id;r.recovery[key]=ownerRecovery{digest:hash}
+    result.(map[string]string)["recoveryToken"]=token
     return result,nil
 }
 
@@ -28,8 +59,9 @@ func (r *terminalRegistry) ownerDisconnected(id string){
     for key,owner:=range r.exclusive{
         if owner!=id{continue}
         if job:=r.jobs[key];job!=nil&&!job.Snapshot().Finished{
-            go func(key string,done <-chan struct{}){<-done;r.mu.Lock();delete(r.exclusive,key);r.mu.Unlock()}(key,job.Done())
-        }else{delete(r.exclusive,key)}
+            saved:=r.recovery[key];saved.disconnected=true;r.recovery[key]=saved
+            go func(key string,done <-chan struct{}){<-done;r.mu.Lock();if r.exclusive[key]==id{delete(r.exclusive,key);delete(r.recovery,key)};r.mu.Unlock()}(key,job.Done())
+        }else{delete(r.exclusive,key);delete(r.recovery,key)}
     }
 }
 
