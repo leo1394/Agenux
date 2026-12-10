@@ -35,7 +35,8 @@ func(p *IsolatedPolicy)serveOpenCode(conn *net.UnixConn,r BrokerRequest,release 
     ctx,cancel:=context.WithTimeout(context.Background(),10*time.Minute);defer cancel();conn.SetReadDeadline(time.Time{})
     done:=make(chan struct{});go func(){defer close(done);var b [1]byte;conn.Read(b[:]);cancel()}();defer func(){conn.Close();<-done}()
     var result any
-    err:=withOpenCode(ctx,plan,&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false},func(ctx context.Context,address,password string)error{
+    entry,releaseRevision,err:=p.acquireRuntime(n,"");if err!=nil{return err};defer releaseRevision();plan.Executable=entry
+    err=withOpenCode(ctx,plan,&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false},func(ctx context.Context,address,password string)error{
         api:=newOpenCodeAPI(address,password,plan.Directory);var err error
         switch r.OpenCode.Method{case "send":result,err=api.turn(ctx,plan.NativeID,*r.OpenCode.Turn);case "history":result,err=api.history(ctx,plan.NativeID,r.OpenCode.Before);case "catalog":result,err=api.catalog(ctx)};return err
     })

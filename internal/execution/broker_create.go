@@ -20,6 +20,7 @@ func (p *IsolatedPolicy) createNative(ctx context.Context,request BrokerRequest)
     if plan.ProjectID!=""&&(!identity.ValidPrincipalID(plan.ProjectID)||validateProjectDirectory(profile,request.Principal,plan.ProjectID)!=nil){return "",ErrIsolation}
     if n.Type!="opencode"||plan.Principal!=request.Principal||plan.Session!=request.Session||len(plan.Args)!=0||plan.NativeID!=""||plan.Executable!=n.Executable||plan.Directory!=executionCWD(n.DataRoot,request.Principal,request.Session,plan.ProjectID)||!reflect.DeepEqual(plan.Environment,n.Environment){return "",ErrIsolation}
     if rootPath(n.Executable,false)!=nil||rootPath(n.DataRoot,true)!=nil||ownedHome(profile.Home,profile.UID)!=nil||prepareExecutionDirectory(profile,request.Principal,request.Session)!=nil{return "",ErrIsolation}
+    entry,release,err:=p.acquireRuntime(n,"");if err!=nil{return "",err};defer release();plan.Executable=entry
     return createOpenCode(ctx,plan,&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false})
 }
 func serveCreate(conn *net.UnixConn,policy *IsolatedPolicy,request BrokerRequest,release func())error{

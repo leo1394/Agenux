@@ -21,7 +21,9 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "0.1.3"
+var version = "0.1.4"
+var versionDate = "2026-12-10"
+const repositoryURL = "https://github.com/leo1394/agenux"
 
 type manifest struct {
     Type string `yaml:"type" json:"type"`
@@ -68,12 +70,12 @@ func runtimeDir(self string)(string,error){
 }
 
 func run(args []string)error{
-    if len(args)==1 && (args[0]=="--version" || args[0]=="version"){fmt.Println("agenux "+version);return nil}
     self,err:=os.Executable();if err!=nil{return err}
     args,err=commandArgs(args);if err!=nil{return err}
     if len(args)==0{return nil}
     if args[0]=="upgrade"{return upgradeCLI(self,args[1:])}
     if args[0]=="runtime" {
+        if args[1]!="install"{return managedRuntimeCommand(args[1:],os.Stdout)}
         legacyOpenCode:=false
         for i,arg:=range args[2:]{if arg=="--agent" && i+3<len(args) && args[i+3]=="opencode"{legacyOpenCode=true}}
         if !legacyOpenCode{return installPiRuntime(self,args[2:])}

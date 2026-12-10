@@ -70,6 +70,8 @@ func (p *IsolatedPolicy) runTask(ctx context.Context,request BrokerRequest)fixed
         if fixed.Protocol=="pi-rpc"{
             if !validPiTaskProfile(fixed,profile.Native)||rootPath(profile.Native.PiEntry,false)!=nil{return rejected}
             if fixed.PDFExecutable!=""&&rootPath(fixed.PDFExecutable,false)!=nil{return rejected}
+            entry,releaseRevision,err:=p.acquireRuntime(profile.Native,request.Principal+":"+request.Task.TaskID);if err!=nil{return rejected};defer releaseRevision()
+            fixed.Args=append([]string(nil),fixed.Args...);fixed.Args[0]=entry
             return runPiTask(ctx,fixed,profile.Native.Environment,request.Task,credential)
         }
         return runFixedTask(ctx,fixed,profile.Native.Environment,request.Task,credential)
