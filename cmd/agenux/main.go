@@ -21,7 +21,7 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "0.1.2"
+var version = "0.1.3"
 
 type manifest struct {
     Type string `yaml:"type" json:"type"`

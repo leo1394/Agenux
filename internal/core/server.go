@@ -119,7 +119,7 @@ func (s *Server) ServeConnection(ctx context.Context,peer *net.UnixConn)error{
     reader:=transport.NewReader(peer);writer:=transport.NewWriter(peer)
     var writeMu sync.Mutex
     send:=func(message any)error{writeMu.Lock();defer writeMu.Unlock();frame,err:=json.Marshal(message);if err!=nil{return err};if err=peer.SetWriteDeadline(time.Now().Add(5*time.Second));err!=nil{return err};err=writer.WriteFrame(frame);if err!=nil{peer.Close()};return err}
-    terminalPeer,err:=newTerminalPeer(func(method string,params any)error{return send(map[string]any{"jsonrpc":"2.0","method":method,"params":params})});if err!=nil{return err};defer terminalPeer.detach();if s.terminals!=nil{defer s.terminals.ownerDisconnected(terminalPeer.id)}
+    terminalPeer,err:=newTerminalPeer(func(method string,params any)error{return send(map[string]any{"jsonrpc":"2.0","method":method,"params":params})});if err!=nil{return err};if s.terminals!=nil{defer s.terminals.ownerDisconnected(terminalPeer.id)};defer terminalPeer.detach()
     calls,err:=newClientCalls(auth,send);if err!=nil{return err};terminalPeer.calls=calls
     s.mu.Lock();s.toolClients[terminalPeer.id]=calls;s.mu.Unlock()
     defer func(){calls.bind(nil);s.mu.Lock();delete(s.toolClients,terminalPeer.id);s.mu.Unlock()}()
@@ -157,7 +157,8 @@ func (s *Server) ServeConnection(ctx context.Context,peer *net.UnixConn)error{
             if json.Unmarshal(raw,&params)!=nil||params==nil{return transport.ErrInvalidFrame}
         }
         var result any;var callErr error
-        if method=="session.open"&&len(params["exclusive"])>0&&string(params["exclusive"])!="false"{
+        if method=="session.recover"{result,callErr=s.recoverExclusive(auth,terminalPeer,params)
+        }else if method=="session.open"&&len(params["exclusive"])>0&&string(params["exclusive"])!="false"{
             if string(params["exclusive"])!="true"{callErr=errTerminalParams}else{result,callErr=s.openExclusive(auth,terminalPeer,params)}
         }else if (method=="session.rename"||method=="session.archive"||method=="session.delete")&&s.terminals!=nil{
             sid:=stringParam(params,"sessionId");callErr=s.checkSessionEdit(auth,terminalPeer,sid)
@@ -174,7 +175,7 @@ func (s *Server) ServeConnection(ctx context.Context,peer *net.UnixConn)error{
         if callErr==nil{
             if method=="initialize"{var catalog any;json.Unmarshal(params["tools"],&catalog);canonical,_:=json.Marshal(catalog);terminalPeer.catalog=string(canonical)}
             if method=="session.archive"&&result.(map[string]any)["archived"]==true&&terminalPeer.current==stringParam(params,"sessionId"){terminalPeer.detach();terminalPeer.current=""}
-            if method=="session.open"||method=="session.resume"{terminalPeer.detach();terminalPeer.current=result.(map[string]string)["sessionId"]}
+            if method=="session.recover"||method=="session.open"||method=="session.resume"{terminalPeer.detach();terminalPeer.current=result.(map[string]string)["sessionId"]}
         }
         if method=="auth.verify"&&callErr==nil{authenticated=true}
         if !hasID{continue}
