@@ -121,6 +121,9 @@ Omit `--instance` to select the `default` instance.
 | --- | --- |
 | `agenux instances [--json]` | List registered instances, including stopped ones |
 | `agenux runtime install [-r FILE]` | Install agent dependencies and register skills from the manifest (latest Pi by default) |
+| `agenux runtime status` | Show the active, previous and in-use managed Pi or OpenCode revisions |
+| `agenux runtime upgrade [--check] [--version X.Y.Z] [-r FILE]` | Stage and verify a stable Pi or OpenCode release for the selected instance. `--check` leaves the active version unchanged |
+| `agenux runtime rollback` | Use the previous runtime revision for future starts |
 | `agenux agent [-- ARGS...]` | Open the instance’s native agent to configure a provider or sign in |
 | `agenux service start [--type subsystem\|stdio] [--agent TYPE] [--mfa]` | Start a registered service and enable it at boot. Registration or updates via flags require the legacy runtime |
 | `agenux service stop` | Stop temporarily and preserve the boot setting |
@@ -132,8 +135,11 @@ Omit `--instance` to select the `default` instance.
 | `agenux mfa enroll` | Enroll and verify MFA, preserving any existing key |
 | `agenux mfa status` | Show MFA enrollment and enablement without revealing the key |
 | `agenux mfa rotate` | Replace the MFA key after confirmation and verification |
+| `agenux version` / `agenux --version` | Show the CLI version, release date and repository URL |
 | `agenux upgrade` | Upgrade the CLI using its owning Homebrew formula or standalone Linux installer |
 | `agenux help` | Show CLI help |
+
+Managed runtime commands use the production deployment and require administrator access. For example, run `sudo agenux --instance NAME runtime upgrade --version 1.9.0`. The command selects the instance’s agent automatically. OpenCode supports an exact version or the latest stable release. The optional requirements file applies to Pi. A running terminal keeps its runtime version when you reconnect. New processes use the selected version, and retries of an already dispatched task retain its original version. The broker keeps previous releases for rollback. Major runtime version changes require an offline migration. Deploy the updated Agenux service and execution broker before using this feature.
 
 ### Install and start
 

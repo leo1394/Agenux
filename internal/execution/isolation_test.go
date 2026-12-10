@@ -54,3 +54,14 @@ func TestIsolationConfigurationPathsArePrincipalAndTypeBound(t *testing.T){
         })
     }
 }
+
+func TestIsolationExplicitHTTPProxy(t *testing.T){
+    for _,value:=range []string{"http://127.0.0.1:10801","https://proxy.example:8443"}{
+        d:=isolationFixture();d.Profiles[0].Native.Environment=append(d.Profiles[0].Native.Environment,"HTTPS_PROXY="+value)
+        raw,_:=json.Marshal(d);if _,err:=parseIsolation(raw);err!=nil{t.Fatalf("explicit proxy rejected: %v",err)}
+    }
+    for _,entry:=range []string{"HTTPS_PROXY=","HTTPS_PROXY=file:///tmp/socket","HTTPS_PROXY=http://user:password@localhost:10801","HTTPS_PROXY=http://localhost:10801/path","HTTPS_PROXY=http://localhost:10801?token=x","HTTPS_PROXY=http://localhost:10801#fragment","HTTPS_PROXY=http://localhost:99999","HTTPS_PROXY=http://localhost:10801\nINJECT=x","NODE_OPTIONS=--require=/tmp/evil.js","ALL_PROXY=socks5://localhost:10800"}{
+        d:=isolationFixture();d.Profiles[0].Native.Environment=append(d.Profiles[0].Native.Environment,entry)
+        raw,_:=json.Marshal(d);if _,err:=parseIsolation(raw);err!=ErrIsolation{t.Fatalf("unsafe environment accepted: %q",entry)}
+    }
+}

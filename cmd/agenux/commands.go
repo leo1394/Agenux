@@ -10,6 +10,7 @@ import (
 
 const commandHelp = `Usage: agenux [--instance NAME] COMMAND
 
+  version | --version
   upgrade
   instances [--json] [--accessible]
   service start [--type subsystem|stdio] [--agent TYPE] [--mfa]
@@ -19,6 +20,7 @@ const commandHelp = `Usage: agenux [--instance NAME] COMMAND
   installation preflight|apply|recover|rollback --plan ROOT_OWNED_JSON
   mfa enroll | status | rotate
   runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]
+  runtime status | upgrade [--check] [--version X.Y.Z] [-r FILE] | rollback
   agent [ARGS...]
   session new [--exclusive] | list | attach ID [--control] | stop ID
   session discover | import CANDIDATE_ID
@@ -46,10 +48,16 @@ func commandArgs(args []string)([]string,error){
             if err=os.Setenv("AGENUX_HOME",filepath.Join(home,".local","share","agenux-instances",name,"state"));err!=nil{return nil,err}
         }
     }
+    if len(args)==1 && (args[0]=="version" || args[0]=="--version"){
+        date:=versionDate;if version=="dev"{date="development build"}
+        fmt.Printf("agenux version %s (%s)\n%s\n",version,date,repositoryURL)
+        return nil,nil
+    }
     if len(args)==0||args[0]=="--help"||args[0]=="help"||args[0]=="-h"{fmt.Print(commandHelp);return nil,nil}
     switch args[0] {
     case "runtime":
-        if len(args)==2&&(args[1]=="--help"||args[1]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]");return nil,nil}
+        if len(args)>=2&&(args[1]=="status"||args[1]=="upgrade"||args[1]=="rollback"){return args,nil}
+        if len(args)==2&&(args[1]=="--help"||args[1]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]\nManaged Pi or OpenCode: runtime status | upgrade [--check] [--version X.Y.Z] [-r FILE] | rollback");return nil,nil}
         if len(args)<2||args[1]!="install"{return nil,errors.New("usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]")}
         if len(args)==3&&(args[2]=="--help"||args[2]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]");return nil,nil}
     case "install","pi","mfa-enroll":

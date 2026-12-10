@@ -121,6 +121,9 @@ flowchart TD
 | --- | --- |
 | `agenux instances [--json]` | 列出已注册实例，包括已停止的实例 |
 | `agenux runtime install [-r FILE]` | 按清单安装 Agent 依赖并注册 skills，默认安装最新版 Pi |
+| `agenux runtime status` | 查看托管 Pi 或 OpenCode 的当前版本、上一版本及正在使用的版本 |
+| `agenux runtime upgrade [--check] [--version X.Y.Z] [-r FILE]` | 为指定实例暂存并验证 Pi 或 OpenCode 稳定版；`--check` 仅验证 |
+| `agenux runtime rollback` | 后续启动使用上一个运行时版本 |
 | `agenux agent [-- ARGS...]` | 打开当前实例的原生 Agent，配置提供商或登录 |
 | `agenux service start [--type subsystem\|stdio] [--agent TYPE] [--mfa]` | 启动已注册服务并启用开机启动；带参数注册或更新仅适用于旧版 |
 | `agenux service stop` | 临时停止，保留开机启动设置 |
@@ -132,8 +135,11 @@ flowchart TD
 | `agenux mfa enroll` | 注册并验证 MFA，保留已有密钥 |
 | `agenux mfa status` | 查看 MFA 注册和启用状态，隐藏密钥 |
 | `agenux mfa rotate` | 确认并验证后更换 MFA 密钥 |
+| `agenux version` / `agenux --version` | 显示 CLI 版本、发布日期及项目地址 |
 | `agenux upgrade` | 通过所属 Homebrew Formula 或 Linux 独立安装器升级 CLI |
 | `agenux help` | 显示 CLI 帮助 |
+
+托管运行时命令需要管理员权限，例如 `sudo agenux --instance NAME runtime upgrade --version 1.9.0`。命令自动识别实例的 Agent。OpenCode 可指定版本或使用最新稳定版，`-r FILE` 适用于 Pi。重连仍在运行的终端会继续使用原版本。新进程使用激活版本，已派发任务重试时沿用首次执行的版本。执行器保留旧版本，供回滚使用。跨运行时主版本升级需要离线迁移。首次使用此功能前，请先部署包含此功能的 Agenux 服务和执行器。
 
 ### 安装与使用
 

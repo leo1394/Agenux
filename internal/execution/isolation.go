@@ -9,6 +9,7 @@ import (
     "encoding/json"
     "errors"
     "io"
+    "net/url"
     "os"
     "os/exec"
     "os/user"
@@ -32,7 +33,7 @@ type IsolatedProfile struct {
     Tasks []FixedTaskProfile `json:"tasks,omitempty"`
 }
 type isolationDocument struct {Version int `json:"version"`;ControlUID uint32 `json:"controlUid"`;ControlGID uint32 `json:"controlGid"`;ChannelRoot string `json:"channelRoot,omitempty"`;Profiles []IsolatedProfile `json:"profiles"`}
-type IsolatedPolicy struct{controlUID,controlGID uint32;channelRoot string;profiles map[string]IsolatedProfile;mu sync.Mutex;active map[string]bool}
+type IsolatedPolicy struct{manageRuntime bool;controlUID,controlGID uint32;channelRoot string;profiles map[string]IsolatedProfile;mu sync.Mutex;active map[string]bool}
 
 // The privileged launcher reads this policy itself. It is never provided in an
 // A2X request. No fallback to the controller's UID exists on any failure.
@@ -45,7 +46,7 @@ func LoadIsolatedPolicy(path string)(*IsolatedPolicy,error){
     data,err:=io.ReadAll(io.LimitReader(f,65537));if err!=nil||len(data)>65536{return nil,ErrIsolation}
     doc,err:=parseIsolation(data);if err!=nil{return nil,err}
     control,err:=user.LookupId(strconv.FormatUint(uint64(doc.ControlUID),10));if err!=nil||control.Gid!=strconv.FormatUint(uint64(doc.ControlGID),10){return nil,ErrIsolation}
-    p:=&IsolatedPolicy{controlUID:doc.ControlUID,controlGID:doc.ControlGID,channelRoot:doc.ChannelRoot,profiles:map[string]IsolatedProfile{}}
+    p:=&IsolatedPolicy{manageRuntime:true,controlUID:doc.ControlUID,controlGID:doc.ControlGID,channelRoot:doc.ChannelRoot,profiles:map[string]IsolatedProfile{}}
     if doc.ChannelRoot!=""&&channelRoot(doc.ChannelRoot,doc.ControlUID)!=nil{return nil,ErrIsolation}
     for _,profile:=range doc.Profiles{
         account,err:=user.LookupId(strconv.FormatUint(uint64(profile.UID),10));if err!=nil||account.Username!=profile.Username||account.Gid!=strconv.FormatUint(uint64(profile.GID),10){return nil,ErrIsolation}
@@ -73,7 +74,7 @@ func parseIsolation(data []byte)(isolationDocument,error){
         seen:=map[string]bool{}
         for _,entry:=range n.Environment{
             key,value,ok:=strings.Cut(entry,"=");if !ok||seen[key]||strings.ContainsRune(entry,0){return d,ErrIsolation};seen[key]=true
-            switch key{case "HOME":if value!=p.Home{return d,ErrIsolation};case "XDG_DATA_HOME":if n.Type!="opencode"||value!=filepath.Join(n.DataRoot,p.Principal,".xdg-data"){return d,ErrIsolation};case "PI_CODING_AGENT_DIR":if n.Type!="pi"||value!=filepath.Join(n.DataRoot,p.Principal,".pi-config"){return d,ErrIsolation};case "XDG_CONFIG_HOME":if n.Type!="opencode"||value!=filepath.Join(n.DataRoot,p.Principal,".xdg-config"){return d,ErrIsolation};case "TERM":if value!="xterm-256color"{return d,ErrIsolation};case "LANG","LC_ALL":if value!="C"&&value!="C.UTF-8"&&value!="en_US.UTF-8"{return d,ErrIsolation};case "PATH":if value!="/usr/bin:/bin"{return d,ErrIsolation};default:return d,ErrIsolation}
+            switch key{case "HOME":if value!=p.Home{return d,ErrIsolation};case "XDG_DATA_HOME":if n.Type!="opencode"||value!=filepath.Join(n.DataRoot,p.Principal,".xdg-data"){return d,ErrIsolation};case "PI_CODING_AGENT_DIR":if n.Type!="pi"||value!=filepath.Join(n.DataRoot,p.Principal,".pi-config"){return d,ErrIsolation};case "XDG_CONFIG_HOME":if n.Type!="opencode"||value!=filepath.Join(n.DataRoot,p.Principal,".xdg-config"){return d,ErrIsolation};case "TERM":if value!="xterm-256color"{return d,ErrIsolation};case "LANG","LC_ALL":if value!="C"&&value!="C.UTF-8"&&value!="en_US.UTF-8"{return d,ErrIsolation};case "PATH":if value!="/usr/bin:/bin"{return d,ErrIsolation};case "HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy":if !validExecutionProxy(value){return d,ErrIsolation};default:return d,ErrIsolation}
         }
         if !seen["HOME"]{return d,ErrIsolation}
         sources:=map[string]bool{};if len(p.History)>128{return d,ErrIsolation};for _,source:=range p.History{if adapter.ValidateHistorySource(source)!=nil||source.Principal!=p.Principal||source.Type!=n.Type||sources[source.ID]{return d,ErrIsolation};sources[source.ID]=true}
@@ -81,6 +82,16 @@ func parseIsolation(data []byte)(isolationDocument,error){
         names:=map[string]bool{};if len(p.Tasks)>64{return d,ErrIsolation};for _,fixed:=range p.Tasks{if !validFixedProfile(fixed)||names[fixed.Name]{return d,ErrIsolation};names[fixed.Name]=true}
     }
     return d,nil
+}
+// Proxies are explicit administrator policy, never inherited from a login shell.
+// Reject credentials and URL decorations so the setting cannot carry secrets or
+// inject unrelated runtime options. TLS verification remains enabled.
+func validExecutionProxy(value string)bool{
+    if len(value)>2048||strings.ContainsAny(value," \t\r\n"){return false}
+    proxy,err:=url.Parse(value);if err!=nil||proxy.Opaque!=""||proxy.User!=nil||proxy.Hostname()==""||proxy.Path!=""||proxy.RawQuery!=""||proxy.ForceQuery||proxy.Fragment!=""{return false}
+    if proxy.Scheme!="http"&&proxy.Scheme!="https"{return false}
+    if port:=proxy.Port();port!=""{number,err:=strconv.Atoi(port);if err!=nil||number<1||number>65535{return false}}
+    return true
 }
 // All path ancestors are root-owned and not writable by execution users. This
 // deliberately rejects symlinked runtimes and user-writable Homebrew installs.
@@ -109,10 +120,14 @@ func (p *IsolatedPolicy) startRun(owner identity.Principal,sid string,plan adapt
     if plan.ProjectID!=""&&validateProjectDirectory(profile,owner.ID,plan.ProjectID)!=nil{return nil,ErrIsolation}
     if prepareExecutionDirectory(profile,owner.ID,sid)!=nil{return nil,ErrIsolation}
     if p.validateRun(run)!=nil||run!=nil&&n.Type!="pi"{return nil,ErrIsolation}
-    command:=exec.Command(n.Executable,expected...);command.Dir=plan.Directory;command.Env=append([]string{},n.Environment...)
+    entry,release,err:=p.acquireRuntime(n,"");if err!=nil{return nil,err};if n.Type=="pi"{expected[0]=entry}
+    executable:=n.Executable;if n.Type=="opencode"{executable=entry}
+    command:=exec.Command(executable,expected...);command.Dir=plan.Directory;command.Env=append([]string{},n.Environment...)
     if run!=nil{command.Env=append(command.Env,"AGENUX_TOOL_SOCKET="+run.Socket,"AGENUX_TOOL_TOKEN="+run.Token,"AGENUX_TOOLS="+run.Catalog)}
     credential:=&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}
-    return startPTY(command,cols,rows,credential)
+    terminal,err:=startPTY(command,cols,rows,credential);if err!=nil{release();return nil,err}
+    if p.manageRuntime{go func(){terminal.Wait();release()}()}else{release()}
+    return terminal,nil
 }
 func validOpenCodeID(id string)bool{
     if !strings.HasPrefix(id,"ses_")||len(id)<5||len(id)>124{return false}
