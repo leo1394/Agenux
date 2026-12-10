@@ -6,6 +6,13 @@ class Agenux < Formula
   license "Apache-2.0"
   head "https://github.com/leo1394/agenux.git", branch: "master"
 
+  bottle do
+    root_url "https://github.com/leo1394/agenux/releases/download/v0.1.3"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:   "f3c08f54785cff4f0148fff363447661efe52da2251cda45395d6ef2cd8948cb"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "4e88330d1987666197aac53b1d90f27d4ec25eef00a3b91e2b267aba51cd92e8"
+    sha256 cellar: :any,                 x86_64_linux:  "5e1c6a87ce069289c383dfeab054d5dc6792ab68ca639844643f832d3c080744"
+  end
+
   depends_on "go" => :build
 
   def install
