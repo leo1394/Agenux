@@ -49,6 +49,13 @@ func(s piSandbox) command(ctx context.Context,path string,args ...string)*exec.C
     return c
 }
 
+func(s piSandbox) dependencyArchive(ctx context.Context)*exec.Cmd{
+    cmd:=s.command(ctx,"/usr/bin/tar","-cf","-","node_modules")
+    // Darwin tar otherwise emits AppleDouble entries even beside the archive root.
+    cmd.Env=append(cmd.Env,"COPYFILE_DISABLE=1")
+    return cmd
+}
+
 // Unprivileged tar reads the installer-owned tree. Root materializes only new
 // files and directories; links are created last so no write can traverse them.
 func extractPiTree(input io.Reader,root string)error{
@@ -57,7 +64,8 @@ func extractPiTree(input io.Reader,root string)error{
     for count:=0;;count++{
         h,err:=tr.Next();if err==io.EOF{break};if err!=nil{return err}
         rel:=strings.TrimSuffix(h.Name,"/")
-        if count>=100000||!filepath.IsLocal(rel)||filepath.Clean(rel)!=rel||(rel!="node_modules"&&!strings.HasPrefix(rel,"node_modules/")){return errors.New("invalid dependency archive path")}
+        if count>=100000{return errors.New("Pi dependency archive entry limit")}
+        if !filepath.IsLocal(rel)||filepath.Clean(rel)!=rel||(rel!="node_modules"&&!strings.HasPrefix(rel,"node_modules/")){return fmt.Errorf("invalid dependency archive path: %.256q",h.Name)}
         path:=filepath.Join(root,rel)
         switch h.Typeflag{
         case tar.TypeDir:
@@ -157,7 +165,7 @@ func(r RuntimeRevisions) Upgrade(ctx context.Context,version string,check bool)e
         cmd:=sandbox.command(ctx,r.native.Executable,"add","--ignore-scripts","--registry","https://registry.npmjs.org",piPackage+"@"+version)
         if err=cmd.Run();err!=nil{return fmt.Errorf("install Pi %s as nobody: %w",version,err)}
         stage,err:=os.MkdirTemp(r.root,".stage-");if err!=nil{return err};defer os.RemoveAll(stage)
-        tarCmd:=sandbox.command(ctx,"/usr/bin/tar","-cf","-","node_modules");pipe,err:=tarCmd.StdoutPipe();if err!=nil{return err}
+        tarCmd:=sandbox.dependencyArchive(ctx);pipe,err:=tarCmd.StdoutPipe();if err!=nil{return err}
         if err=tarCmd.Start();err!=nil{return err};err=extractPiTree(pipe,stage);pipe.Close();waitErr:=tarCmd.Wait();if err!=nil{return err};if waitErr!=nil{return waitErr}
         if err=os.Chmod(stage,0755);err!=nil{return err}
         digest,err:=piTreeDigest(stage);if err!=nil{return err};if err=atomicRuntimeFile(filepath.Join(stage,"tree.sha256"),[]byte(digest));err!=nil{return err}
