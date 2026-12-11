@@ -19,12 +19,12 @@ import (
     "time"
 )
 type ExtensionRequest struct{Method string `json:"method"`;Query string `json:"query,omitempty"`;Name string `json:"name,omitempty"`;Source string `json:"source,omitempty"`}
-type extensionWorker struct{Request ExtensionRequest;Profile adapter.Profile;Home string}
+type extensionWorker struct{Request ExtensionRequest;Profile adapter.Profile;Home string;SSHLogin bool}
 type extensionReply struct{Result json.RawMessage `json:"result,omitempty"`;Error string `json:"error,omitempty"`}
 func validExtension(r *ExtensionRequest)bool{if r==nil{return false};switch r.Method{case "skill.search":return r.Query!=""&&len(r.Query)<=512&&r.Name==""&&r.Source=="";case "skill.install":return r.Query==""&&len(r.Name)>0&&len(r.Name)<=64&&len(r.Source)>0&&len(r.Source)<=140;case "composer.catalog":return r.Query==""&&r.Name==""&&r.Source==""};return false}
 // RunExtensionWorker is always entered after dropping the execution identity.
 func RunExtensionWorker(input io.Reader,output io.Writer)error{
-    if os.Geteuid()==0{return ErrIsolation};var spec extensionWorker;decoder:=json.NewDecoder(io.LimitReader(input,65537));decoder.DisallowUnknownFields();if decoder.Decode(&spec)!=nil||decoder.Decode(new(any))!=io.EOF||!validExtension(&spec.Request)||spec.Profile.Type!="pi"||ownedHome(spec.Home,uint32(os.Geteuid()))!=nil{return ErrIsolation}
+    if os.Geteuid()==0{return ErrIsolation};var spec extensionWorker;decoder:=json.NewDecoder(io.LimitReader(input,65537));decoder.DisallowUnknownFields();if decoder.Decode(&spec)!=nil||decoder.Decode(new(any))!=io.EOF||!validExtension(&spec.Request)||spec.Profile.Type!="pi"||validateExecutionHome(spec.Home,uint32(os.Geteuid()),spec.SSHLogin)!=nil{return ErrIsolation}
     ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel();var result any;var err error
     switch spec.Request.Method{case "skill.search":var rows []extension.Skill;rows,err=extension.Search(ctx,spec.Request.Query,extension.Fetch);result=map[string]any{"skills":rows};case "skill.install":var row extension.Skill;row,err=extension.Install(ctx,spec.Home,spec.Request.Name,spec.Request.Source,extension.Fetch);result=map[string]string{"name":row.Name};case "composer.catalog":result,err=piComposer(ctx,spec.Profile,spec.Home)}
     reply:=extensionReply{};if err!=nil{reply.Error="NATIVE_EXTENSION_UNAVAILABLE"}else{reply.Result,err=json.Marshal(result);if err!=nil||len(reply.Result)>524288{return ErrIsolation}};return json.NewEncoder(output).Encode(reply)
@@ -44,9 +44,9 @@ func piComposer(parent context.Context,profile adapter.Profile,home string)(any,
 func(p *IsolatedPolicy)runExtension(ctx context.Context,request BrokerRequest)(extensionReply,error){
     empty:=extensionReply{};profile,ok:=p.profiles[request.Principal]
     if !ok||profile.Native.Type!="pi"||!validExtension(request.Extension)||request.Session!=""||request.Run!=nil||request.Task!=nil||request.Before!=nil||request.External!=nil||request.ProjectID!=""||request.Rows!=0||request.Cols!=0||!reflect.DeepEqual(request.Plan,adapter.Plan{}){return empty,ErrIsolation}
-    if ownedHome(profile.Home,profile.UID)!=nil||rootPath(profile.Native.Executable,false)!=nil||rootPath(profile.Native.PiEntry,false)!=nil{return empty,ErrIsolation};worker,err:=os.Executable();if err!=nil||rootPath(worker,false)!=nil{return empty,ErrIsolation}
-    ctx,cancel:=context.WithTimeout(ctx,95*time.Second);defer cancel();raw,_:=json.Marshal(extensionWorker{*request.Extension,profile.Native,profile.Home});command:=exec.CommandContext(ctx,worker,"--native-extension");command.Dir=profile.Home;command.Env=append([]string{},profile.Native.Environment...);command.Stdin=bytes.NewReader(raw);command.WaitDelay=time.Second
-    command.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}}
+    if profile.validateHome()!=nil||rootPath(profile.Native.Executable,false)!=nil||rootPath(profile.Native.PiEntry,false)!=nil{return empty,ErrIsolation};worker,err:=os.Executable();if err!=nil||rootPath(worker,false)!=nil{return empty,ErrIsolation}
+    ctx,cancel:=context.WithTimeout(ctx,95*time.Second);defer cancel();raw,_:=json.Marshal(extensionWorker{*request.Extension,profile.Native,profile.Home,profile.SSHLogin});command:=exec.CommandContext(ctx,worker,"--native-extension");command.Dir=profile.Home;command.Env=append([]string{},profile.Native.Environment...);command.Stdin=bytes.NewReader(raw);command.WaitDelay=time.Second
+    command.SysProcAttr=&syscall.SysProcAttr{Credential:profile.credential()}
     captured:=&taskOutput{limit:524288,cancel:cancel};command.Stdout=taskWriter{captured,true};command.Stderr=taskWriter{captured,false};if command.Run()!=nil||captured.overflow{return empty,ErrIsolation};var reply extensionReply;if json.Unmarshal(captured.stdout.Bytes(),&reply)!=nil||(reply.Error!=""&&reply.Error!="NATIVE_EXTENSION_UNAVAILABLE"){return empty,ErrIsolation};return reply,nil
 }
 func serveExtension(conn *net.UnixConn,policy *IsolatedPolicy,request BrokerRequest)error{

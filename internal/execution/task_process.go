@@ -64,9 +64,10 @@ func (p *IsolatedPolicy) runTask(ctx context.Context,request BrokerRequest)fixed
     if os.Geteuid()!=0||p==nil||request.Task==nil||request.Session!=request.Task.TaskID||!validFixedRequest(request.Task)||request.Run!=nil||request.Cols!=0||request.Rows!=0{return rejected}
     if !reflect.DeepEqual(request.Plan,adapter.Plan{}){return rejected}
     profile,ok:=p.profiles[request.Principal];if !ok{return rejected}
+    profile,err:=profile.fixedExecutor();if err!=nil{return rejected}
     for _,fixed:=range profile.Tasks{if fixed.Name==request.Task.Profile{
-        if !validFixedProfile(fixed)||rootPath(fixed.Executable,false)!=nil||rootPath(fixed.Directory,true)!=nil||ownedHome(profile.Home,profile.UID)!=nil{return rejected}
-        credential:=&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}
+        if !validFixedProfile(fixed)||rootPath(fixed.Executable,false)!=nil||rootPath(fixed.Directory,true)!=nil||profile.validateHome()!=nil{return rejected}
+        credential:=profile.credential()
         if fixed.Protocol=="pi-rpc"{
             if !validPiTaskProfile(fixed,profile.Native)||rootPath(profile.Native.PiEntry,false)!=nil{return rejected}
             if fixed.PDFExecutable!=""&&rootPath(fixed.PDFExecutable,false)!=nil{return rejected}

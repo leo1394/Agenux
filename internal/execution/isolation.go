@@ -22,6 +22,9 @@ import (
 
 var ErrIsolation=errors.New("EXECUTION_ISOLATION_UNAVAILABLE")
 type IsolatedProfile struct {
+    TaskExecutor *TaskIdentity `json:"taskExecutor,omitempty"`
+    SSHLogin bool `json:"sshLogin,omitempty"`
+    groups []uint32
     Principal string `json:"principal"`
     UID uint32 `json:"uid"`
     GID uint32 `json:"gid"`
@@ -31,6 +34,31 @@ type IsolatedProfile struct {
     History []adapter.HistorySource `json:"history,omitempty"`
     External []adapter.ExternalTarget `json:"external,omitempty"`
     Tasks []FixedTaskProfile `json:"tasks,omitempty"`
+}
+// TaskIdentity is read only from the administrator-owned broker policy.
+type TaskIdentity struct {
+    Username string `json:"username"`
+    UID uint32 `json:"uid"`
+    GID uint32 `json:"gid"`
+    Home string `json:"home"`
+}
+
+func(p IsolatedProfile) fixedExecutor()(IsolatedProfile,error){
+    t:=p.TaskExecutor
+    if t==nil{
+        if p.SSHLogin{return IsolatedProfile{},ErrIsolation}
+        return p,nil
+    }
+    p.Username,p.UID,p.GID,p.Home=t.Username,t.UID,t.GID,t.Home
+    p.SSHLogin=false;p.groups=nil
+    // Keep non-identity runtime settings; never inherit the owner's config directories.
+    environment:=[]string{"HOME="+t.Home}
+    for _,entry:=range p.Native.Environment{
+        key,_,_:=strings.Cut(entry,"=")
+        switch key{case "PATH","TERM","LANG","LC_ALL","HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy":environment=append(environment,entry)}
+    }
+    p.Native.Environment=environment
+    return p,nil
 }
 type isolationDocument struct {Version int `json:"version"`;ControlUID uint32 `json:"controlUid"`;ControlGID uint32 `json:"controlGid"`;ChannelRoot string `json:"channelRoot,omitempty"`;Profiles []IsolatedProfile `json:"profiles"`}
 type IsolatedPolicy struct{manageRuntime bool;controlUID,controlGID uint32;channelRoot string;profiles map[string]IsolatedProfile;mu sync.Mutex;active map[string]bool}
@@ -50,7 +78,19 @@ func LoadIsolatedPolicy(path string)(*IsolatedPolicy,error){
     if doc.ChannelRoot!=""&&channelRoot(doc.ChannelRoot,doc.ControlUID)!=nil{return nil,ErrIsolation}
     for _,profile:=range doc.Profiles{
         account,err:=user.LookupId(strconv.FormatUint(uint64(profile.UID),10));if err!=nil||account.Username!=profile.Username||account.Gid!=strconv.FormatUint(uint64(profile.GID),10){return nil,ErrIsolation}
-        if rootPath(profile.Native.Executable,false)!=nil||rootPath(profile.Native.DataRoot,true)!=nil||ownedHome(profile.Home,profile.UID)!=nil{return nil,ErrIsolation}
+        if t:=profile.TaskExecutor;t!=nil{
+            a,e:=user.LookupId(strconv.FormatUint(uint64(t.UID),10))
+            if e!=nil||a.Username!=t.Username||a.HomeDir!=t.Home||a.Gid!=strconv.FormatUint(uint64(t.GID),10)||ownedHome(t.Home,t.UID)!=nil{return nil,ErrIsolation}
+        }
+        if profile.SSHLogin{
+            if account.HomeDir!=profile.Home{return nil,ErrIsolation}
+            groups,e:=account.GroupIds();if e!=nil{return nil,e}
+            for _,group:=range groups{
+                gid,e:=strconv.ParseUint(group,10,32);if e!=nil||uint32(gid)==doc.ControlGID{return nil,ErrIsolation}
+                if uint32(gid)!=profile.GID{profile.groups=append(profile.groups,uint32(gid))}
+            }
+        }
+        if rootPath(profile.Native.Executable,false)!=nil||rootPath(profile.Native.DataRoot,true)!=nil||profile.validateHome()!=nil{return nil,ErrIsolation}
         if profile.Native.Type=="pi"&&(rootPath(profile.Native.PiEntry,false)!=nil||rootPath(profile.Native.Bridge,false)!=nil){return nil,ErrIsolation}
         for _,fixed:=range profile.Tasks{if rootPath(fixed.Executable,false)!=nil||rootPath(fixed.Directory,true)!=nil||fixed.PDFExecutable!=""&&rootPath(fixed.PDFExecutable,false)!=nil{return nil,ErrIsolation}}
         for _,target:=range profile.External{if rootPath(target.CredentialFile,false)!=nil{return nil,ErrIsolation}}
@@ -61,10 +101,12 @@ func LoadIsolatedPolicy(path string)(*IsolatedPolicy,error){
 func parseIsolation(data []byte)(isolationDocument,error){
     var d isolationDocument;decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
     if decoder.Decode(&d)!=nil||decoder.Decode(new(any))!=io.EOF||d.Version!=1||d.ControlUID==0||d.ControlGID==0||len(d.Profiles)==0||len(d.Profiles)>128{return d,ErrIsolation}
-    principals:=map[string]bool{};uids:=map[uint32]bool{};gids:=map[uint32]bool{}
+    principals:=map[string]bool{};uids:=map[uint32]bool{};gids:=map[uint32]bool{};loginGroups:=map[uint32]bool{}
     for _,p:=range d.Profiles{
         n:=p.Native
-        if !identity.ValidPrincipalID(p.Principal)||principals[p.Principal]||p.UID==0||p.UID==d.ControlUID||p.GID==0||p.GID==d.ControlGID||gids[p.GID]||uids[p.UID]||p.Username==""{return d,ErrIsolation}
+        if !identity.ValidPrincipalID(p.Principal)||principals[p.Principal]||p.UID==0||p.UID==d.ControlUID||p.GID==0||p.GID==d.ControlGID||(gids[p.GID] && (!p.SSHLogin || !loginGroups[p.GID]))||uids[p.UID]||p.Username==""{return d,ErrIsolation}
+        if p.SSHLogin && len(p.Tasks)>0 && p.TaskExecutor==nil{return d,ErrIsolation}
+        loginGroups[p.GID]=p.SSHLogin
         principals[p.Principal]=true;uids[p.UID]=true;gids[p.GID]=true
         for _,path:=range []string{p.Home,n.Executable,n.DataRoot}{if !filepath.IsAbs(path)||filepath.Clean(path)!=path||strings.ContainsRune(path,0){return d,ErrIsolation}}
         if n.Type!="pi"&&n.Type!="opencode"{return d,ErrIsolation}
@@ -80,6 +122,11 @@ func parseIsolation(data []byte)(isolationDocument,error){
         sources:=map[string]bool{};if len(p.History)>128{return d,ErrIsolation};for _,source:=range p.History{if adapter.ValidateHistorySource(source)!=nil||source.Principal!=p.Principal||source.Type!=n.Type||sources[source.ID]{return d,ErrIsolation};sources[source.ID]=true}
         targets:=map[string]bool{};if len(p.External)>128{return d,ErrIsolation};for _,target:=range p.External{if _,err:=adapter.ExternalFingerprint(target);err!=nil||target.Principal!=p.Principal||target.Executable!=n.Executable||n.Type!="opencode"||targets[target.ID]{return d,ErrIsolation};targets[target.ID]=true}
         names:=map[string]bool{};if len(p.Tasks)>64{return d,ErrIsolation};for _,fixed:=range p.Tasks{if !validFixedProfile(fixed)||names[fixed.Name]{return d,ErrIsolation};names[fixed.Name]=true}
+    }
+    for _,profile:=range d.Profiles{
+        t:=profile.TaskExecutor;if t==nil{continue}
+        if !profile.SSHLogin||len(profile.Tasks)==0||t.Username==""||!filepath.IsAbs(t.Home)||filepath.Clean(t.Home)!=t.Home||t.UID==0||t.GID==0||t.UID==d.ControlUID||t.GID==d.ControlGID||uids[t.UID]||gids[t.GID]{return d,ErrIsolation}
+        uids[t.UID]=true;gids[t.GID]=true
     }
     return d,nil
 }
@@ -102,6 +149,18 @@ func rootPath(path string,directory bool)error{
     if !noExtendedACL(path){return ErrIsolation}
     if path!="/"{return rootPath(filepath.Dir(path),true)};return nil
 }
+func(p IsolatedProfile) credential()*syscall.Credential{
+    return &syscall.Credential{Uid:p.UID,Gid:p.GID,Groups:p.groups}
+}
+func(p IsolatedProfile) validateHome()error{return validateExecutionHome(p.Home,p.UID,p.SSHLogin)}
+func validateExecutionHome(path string,uid uint32,login bool)error{
+    if !login{return ownedHome(path,uid)}
+    account,err:=user.LookupId(strconv.FormatUint(uint64(uid),10))
+    if err!=nil||uid==0||account.HomeDir!=path||rootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
+    st,err:=os.Lstat(path)
+    if err!=nil||!st.IsDir()||st.Sys().(*syscall.Stat_t).Uid!=uid||st.Mode().Perm()&0022!=0{return ErrIsolation}
+    return nil
+}
 func ownedHome(path string,uid uint32)error{
     if rootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
     st,err:=os.Lstat(path);if err!=nil{return ErrIsolation};stat,ok:=st.Sys().(*syscall.Stat_t)
@@ -115,7 +174,7 @@ func (p *IsolatedPolicy) startRun(owner identity.Principal,sid string,plan adapt
     if os.Geteuid()!=0||p==nil||!identity.ValidPrincipalID(sid){return nil,ErrIsolation}
     profile,ok:=p.profiles[owner.ID];if !ok{return nil,ErrIsolation};n:=profile.Native
     expected,err:=nativePlanArguments(n,owner.ID,sid,plan);if err!=nil{return nil,err}
-    if rootPath(n.Executable,false)!=nil||rootPath(n.DataRoot,true)!=nil||ownedHome(profile.Home,profile.UID)!=nil{return nil,ErrIsolation}
+    if rootPath(n.Executable,false)!=nil||rootPath(n.DataRoot,true)!=nil||profile.validateHome()!=nil{return nil,ErrIsolation}
     if n.Type=="pi"&&(rootPath(n.PiEntry,false)!=nil||rootPath(n.Bridge,false)!=nil){return nil,ErrIsolation}
     if plan.ProjectID!=""&&validateProjectDirectory(profile,owner.ID,plan.ProjectID)!=nil{return nil,ErrIsolation}
     if prepareExecutionDirectory(profile,owner.ID,sid)!=nil{return nil,ErrIsolation}
@@ -124,7 +183,7 @@ func (p *IsolatedPolicy) startRun(owner identity.Principal,sid string,plan adapt
     executable:=n.Executable;if n.Type=="opencode"{executable=entry}
     command:=exec.Command(executable,expected...);command.Dir=plan.Directory;command.Env=append([]string{},n.Environment...)
     if run!=nil{command.Env=append(command.Env,"AGENUX_TOOL_SOCKET="+run.Socket,"AGENUX_TOOL_TOKEN="+run.Token,"AGENUX_TOOLS="+run.Catalog)}
-    credential:=&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}
+    credential:=profile.credential()
     terminal,err:=startPTY(command,cols,rows,credential);if err!=nil{release();return nil,err}
     if p.manageRuntime{go func(){terminal.Wait();release()}()}else{release()}
     return terminal,nil

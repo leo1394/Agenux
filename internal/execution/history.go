@@ -50,7 +50,7 @@ func (p *IsolatedPolicy) nativeHistory(ctx context.Context,request BrokerRequest
     cursor:="last";if request.Before!=nil{cursor=strconv.Itoa(*request.Before)}
     childCtx,cancel:=context.WithTimeout(ctx,10*time.Second);defer cancel();output:=&taskOutput{limit:3100000,cancel:cancel}
     command:=exec.CommandContext(childCtx,executable,"--native-history",directory,cursor);command.Dir=directory;command.Env=[]string{"PATH=/usr/bin:/bin","LANG=C"};command.WaitDelay=time.Second
-    command.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}}
+    command.SysProcAttr=&syscall.SysProcAttr{Credential:profile.credential()}
     command.Stdout=taskWriter{output,true};command.Stderr=taskWriter{output,false}
     if command.Run()!=nil{return empty,ErrIsolation};output.mu.Lock();defer output.mu.Unlock()
     var page adapter.HistoryPage;if output.overflow||json.Unmarshal(output.stdout.Bytes(),&page)!=nil{return empty,ErrIsolation};return page,nil

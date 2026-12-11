@@ -21,8 +21,8 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "0.1.4"
-var versionDate = "2026-12-10"
+var version = "0.1.5"
+var versionDate = "2026-12-11"
 const repositoryURL = "https://github.com/leo1394/agenux"
 
 type manifest struct {

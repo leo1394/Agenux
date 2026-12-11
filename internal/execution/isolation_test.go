@@ -65,3 +65,27 @@ func TestIsolationExplicitHTTPProxy(t *testing.T){
         raw,_:=json.Marshal(d);if _,err:=parseIsolation(raw);err!=ErrIsolation{t.Fatalf("unsafe environment accepted: %q",entry)}
     }
 }
+
+func TestLoginProfilesMaySharePrimaryGroupOnlyWithOtherLogins(t *testing.T){
+    for _,modes:=range [][2]bool{{true,true},{false,true},{true,false},{false,false}}{
+        doc:=isolationFixture();doc.Profiles[0].SSHLogin=modes[0]
+        second:=doc.Profiles[0];second.SSHLogin=modes[1];second.UID++;second.Principal="00000000-0000-4000-8000-000000000002"
+        doc.Profiles=append(doc.Profiles,second)
+        raw,err:=json.Marshal(doc);if err!=nil{t.Fatal(err)}
+        _,err=parseIsolation(raw)
+        if (err==nil)!=(modes[0]&&modes[1]){t.Fatal(modes,err)}
+    }
+}
+
+func TestFixedExecutorDoesNotInheritLoginIdentity(t *testing.T){
+    p:=isolationFixture().Profiles[0]
+    p.SSHLogin=true;p.groups=[]uint32{20,80}
+    if _,err:=p.fixedExecutor();err==nil{t.Fatal("missing task identity accepted")}
+    p.TaskExecutor=&TaskIdentity{Username:"worker",UID:801,GID:802,Home:"/srv/worker"}
+    p.Native.Environment=[]string{"HOME=/Users/owner","PI_CODING_AGENT_DIR=/Users/owner/private","PATH=/usr/bin:/bin"}
+    executor,err:=p.fixedExecutor();if err!=nil{t.Fatal(err)}
+    cred:=executor.credential()
+    if cred.Uid!=801||cred.Gid!=802||len(cred.Groups)!=0||executor.Home!="/srv/worker"{t.Fatal("wrong task identity")}
+    if len(executor.Native.Environment)!=2||executor.Native.Environment[0]!="HOME=/srv/worker"{t.Fatal("task inherited owner environment")}
+    if p.credential().Uid==801||len(p.groups)!=2||p.Native.Environment[0]!="HOME=/Users/owner"{t.Fatal("owner profile mutated")}
+}
