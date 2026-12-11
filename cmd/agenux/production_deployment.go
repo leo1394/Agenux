@@ -31,6 +31,17 @@ func pinnedDeploymentFile(path,expected string)error{
 func verifyProductionPins(c candidateDeployment,profiles []execution.IsolatedProfile)error{
     required:=map[string]bool{c.Binary:true,c.BrokerBinary:true,c.Policy:true};principals:=map[string]bool{}
     for _,p:=range c.Principals{if p.UID==0||p.Username==""||!identity.ValidPrincipalID(p.ID)||principals[p.ID]{return errors.New("invalid production principal plan")};principals[p.ID]=true}
+    for _,profile:=range profiles{
+        if t:=profile.TaskExecutor;t!=nil{for _,a:=range c.Allowed{if a.UID==t.UID{return errors.New("delegated task executor cannot be an admitted login")}}}
+        if !profile.SSHLogin{continue}
+        matched:=false
+        for _,principal:=range c.Principals{
+            if principal.ID==profile.Principal && principal.Username==profile.Username && principal.UID==profile.UID{
+                for _,a:=range c.Allowed{if a.UID==principal.UID && a.Name==principal.Username{matched=true;break}}
+            }
+        }
+        if !matched{return errors.New("SSH execution profile does not match admitted login")}
+    }
     for _,p:=range profiles{if !principals[p.Principal]{return errors.New("unplanned execution principal")};delete(principals,p.Principal);required[p.Native.Executable]=true;if p.Native.Type=="pi"{required[p.Native.PiEntry]=true;required[p.Native.Bridge]=true};for _,t:=range p.Tasks{required[t.Executable]=true;if t.PDFExecutable!=""{required[t.PDFExecutable]=true}}}
     if len(principals)!=0{return errors.New("production principal lacks execution profile")}
     for path:=range required{if _,ok:=c.Pins[path];!ok{return errors.New("missing production runtime pin")}}

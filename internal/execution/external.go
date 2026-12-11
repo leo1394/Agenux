@@ -33,10 +33,10 @@ func(p *IsolatedPolicy)externalTarget(ctx context.Context,request BrokerRequest)
 func(p *IsolatedPolicy)startExternal(request BrokerRequest)(*LocalPTY,error){
     if !identity.ValidPrincipalID(request.Session)||request.Cols<1||request.Cols>4096||request.Rows<1||request.Rows>4096{return nil,ErrIsolation}
     ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel();profile,target,username,password,err:=p.externalTarget(ctx,request);if err!=nil{return nil,err}
-    if ownedHome(profile.Home,profile.UID)!=nil||prepareExecutionDirectory(profile,request.Principal,request.Session)!=nil{return nil,ErrIsolation}
+    if profile.validateHome()!=nil||prepareExecutionDirectory(profile,request.Principal,request.Session)!=nil{return nil,ErrIsolation}
     entry,release,err:=p.acquireRuntime(profile.Native,"");if err!=nil{return nil,err}
     command:=exec.Command(entry,"attach",target.Endpoint,"--session",target.NativeID,"--dir",target.Directory);command.Dir=filepath.Join(profile.Native.DataRoot,request.Principal,request.Session);command.Env=append(append([]string{},profile.Native.Environment...),"OPENCODE_SERVER_USERNAME="+username,"OPENCODE_SERVER_PASSWORD="+password)
-    child,err:=startPTY(command,request.Cols,request.Rows,&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false})
+    child,err:=startPTY(command,request.Cols,request.Rows,profile.credential())
     if err!=nil{release();return nil,err};go func(){child.Wait();release()}();return child,nil
 }
 func externalError(err error)error{for _,known:=range []error{adapter.ErrExternalConfig,adapter.ErrExternalIdentity,adapter.ErrExternalAuth,adapter.ErrExternalUnavailable,adapter.ErrExternalUnsupported}{if errors.Is(err,known)||err!=nil&&err.Error()==known.Error(){return known}};return ErrIsolation}
