@@ -8,19 +8,30 @@ import (
     "regexp"
 )
 
+const runtimeHelp = `Usage: agenux [--instance NAME] runtime COMMAND
+  install [--agent pi] [-r requirements.txt]
+  install --agent TYPE --dest ABS [--version VERSION]
+  install --search QUERY [--marketplace OWNER/REPO]
+  status | auto on|off | upgrade [--check] [--version VERSION] [-r FILE] | rollback
+
+Executable types: opencode, codex, claude-code, deepseek-harness, antigravity, grok-build, kimi-code, codebuddy, zcode.
+Production instances check automatically every six hours. A version pin or rollback pauses automatic upgrades.`
+
 const commandHelp = `Usage: agenux [--instance NAME] COMMAND
 
   version | --version
   upgrade
+  consumer serve --config FILE
   instances [--json] [--accessible]
+  instances --user [--json]
   service start [--type subsystem|stdio] [--agent TYPE] [--mfa]
   service stop [--forever] | restart | status | logs [--follow]
   service uninstall (legacy only)
   deployment preflight|unit|management-binding --config ROOT_OWNED_JSON
   installation preflight|apply|recover|rollback --plan ROOT_OWNED_JSON
   mfa enroll | status | rotate
-  runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]
-  runtime status | upgrade [--check] [--version X.Y.Z] [-r FILE] | rollback
+  runtime install [--agent pi] [-r requirements.txt] | agenux runtime install --agent TYPE --dest ABS [--version VERSION] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]
+  runtime status | auto on|off | upgrade [--check] [--version VERSION] [-r FILE] | rollback
   agent [ARGS...]
   session new [--exclusive] | list | attach ID [--control] | stop ID
   session discover | import CANDIDATE_ID
@@ -28,7 +39,8 @@ const commandHelp = `Usage: agenux [--instance NAME] COMMAND
 
 Place --instance NAME before COMMAND; omitted means default. instances lists all registered instances.
 --subsystem and --stdio are aliases for --type subsystem and --type stdio.
-Service management uses saved settings and requires sudo for changes.
+System service changes require sudo. Private Linux instances use the account's systemd manager.
+For a registered user instance, use --instance NAME with service, mfa, agent or session.
 Start without flags starts the registered service and enables boot startup.
 Production installation changes use a pinned installation plan; legacy flags are refused.
 Stop is temporary; stop --forever also disables boot startup. Uninstall preserves data.
@@ -56,10 +68,10 @@ func commandArgs(args []string)([]string,error){
     if len(args)==0||args[0]=="--help"||args[0]=="help"||args[0]=="-h"{fmt.Print(commandHelp);return nil,nil}
     switch args[0] {
     case "runtime":
-        if len(args)>=2&&(args[1]=="status"||args[1]=="upgrade"||args[1]=="rollback"){return args,nil}
-        if len(args)==2&&(args[1]=="--help"||args[1]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]\nManaged Pi or OpenCode: runtime status | upgrade [--check] [--version X.Y.Z] [-r FILE] | rollback");return nil,nil}
-        if len(args)<2||args[1]!="install"{return nil,errors.New("usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]")}
-        if len(args)==3&&(args[2]=="--help"||args[2]=="-h"){fmt.Println("Usage: agenux runtime install [--agent pi|opencode] [-r requirements.txt] | agenux runtime install --search QUERY [--marketplace OWNER/REPO]");return nil,nil}
+        if len(args)>=2&&(args[1]=="status"||args[1]=="upgrade"||args[1]=="rollback"||args[1]=="auto"){return args,nil}
+        if len(args)==2&&(args[1]=="--help"||args[1]=="-h"){fmt.Println(runtimeHelp);return nil,nil}
+        if len(args)<2||args[1]!="install"{return nil,errors.New(runtimeHelp)}
+        if len(args)==3&&(args[2]=="--help"||args[2]=="-h"){fmt.Println(runtimeHelp);return nil,nil}
     case "install","pi","mfa-enroll":
         return nil,errors.New("removed command; use runtime install, agent, or mfa enroll (see agenux --help)")
     }

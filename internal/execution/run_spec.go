@@ -1,6 +1,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/platform"
     "encoding/hex"
     "encoding/json"
     "os"
@@ -20,9 +21,9 @@ func catalogNames(catalog string)([]string,error){
     for _,tool:=range tools{if !toolIdentifier.MatchString(tool.Name)||tool.Name=="read_release_log"||seen[tool.Name]||tool.Description==nil||tool.InputSchema.Type!="object"{return nil,ErrChannel};seen[tool.Name]=true;names=append(names,tool.Name)};return names,nil
 }
 func channelRoot(path string,uid uint32)error{
-    if !filepath.IsAbs(path)||filepath.Clean(path)!=path||rootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
+    if !filepath.IsAbs(path)||filepath.Clean(path)!=path||platform.RootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
     st,err:=os.Lstat(path);if err!=nil{return ErrIsolation};stat,ok:=st.Sys().(*syscall.Stat_t)
-    if !ok||!st.IsDir()||stat.Uid!=uid||st.Mode().Perm()!=0711||!noExtendedACL(path){return ErrIsolation};return nil
+    if !ok||!st.IsDir()||stat.Uid!=uid||st.Mode().Perm()!=0711||!platform.NoExtendedACL(path){return ErrIsolation};return nil
 }
 func (p *IsolatedPolicy) validateRun(run *RunSpec)error{
     if run==nil{return nil}
@@ -30,7 +31,7 @@ func (p *IsolatedPolicy) validateRun(run *RunSpec)error{
     directory:=filepath.Dir(run.Socket)
     if filepath.Dir(directory)!=p.channelRoot||!strings.HasPrefix(filepath.Base(directory),"agenux-run-")||filepath.Base(run.Socket)!="tool.sock"||filepath.Clean(run.Socket)!=run.Socket{return ErrIsolation}
     for _,path:=range []string{directory,run.Socket}{
-        st,err:=os.Lstat(path);if err!=nil{return ErrIsolation};stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=p.controlUID||!noExtendedACL(path){return ErrIsolation}
+        st,err:=os.Lstat(path);if err!=nil{return ErrIsolation};stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=p.controlUID||!platform.NoExtendedACL(path){return ErrIsolation}
         if path==directory{if !st.IsDir()||st.Mode().Perm()!=0711{return ErrIsolation}}else if st.Mode()&os.ModeSocket==0||st.Mode().Perm()!=0666{return ErrIsolation}
     }
     token,err:=hex.DecodeString(run.Token);if err!=nil||len(token)!=32{return ErrIsolation}

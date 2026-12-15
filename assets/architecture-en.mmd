@@ -1,0 +1,103 @@
+flowchart TD
+    JANUS["Janus Confidential CLI<br/>Connection tools · Local execution"]
+    APP["Application<br/>Agenux Host SDK · Tool selection & approval"]
+    GATEWAY["HTTPS Gateway"]
+
+    subgraph AGENUX["Agenux"]
+        direction TB
+        subgraph CORE["Agenux Core"]
+            direction LR
+            subgraph TRANSPORT["Transport"]
+                direction TB
+                SSH["OpenSSH / A2X<br/>Instance discovery · Connections"]
+                HTTPS["HTTPS / OAuth / DPoP<br/>Discovery · Proof checks · Messages · Attachments · SSE"]
+            end
+            POLICY["Identity and lifecycle<br/>MFA · Authorization · Instances · Sessions · Exclusive control · Tasks"]
+            subgraph INPUTS[" "]
+                direction TB
+                MEDIA["Multimedia Processing<br/>Validation · PDF · OCR · Transcription"]
+                TOOLS["Shared MCP<br/>Catalog checks · Call and result routing"]
+            end
+            subgraph ADAPTATION[" "]
+                direction TB
+                REGISTRY["Adapter Registry<br/>Trusted registration · Capabilities<br/>Adapter selection"]
+                DRIVER["Agent Adapter Interface<br/>Native launch · Resume · Configuration<br/>Runtime differences · Protocol translation"]
+            end
+            subgraph EXECUTION[" "]
+                direction TB
+                RUNTIME["Shared Runtime<br/>Install · Check and pin versions<br/>Auto-upgrades · Rollback"]
+                BROKER["Execution Broker<br/>OS accounts · Processes · Directories<br/>Credentials · Permissions"]
+            end
+        end
+
+        CORE --> PERSONAL["Personal environment<br/>SSH identity · Personal workspace"]
+        CORE --> DELEGATE["Delegated environment<br/>Dedicated account · Sessions & jobs"]
+        CORE --> CONSUMER["Isolated application<br/>Multimedia input · Private history"]
+        subgraph STORAGE["Persistent storage<br/>Isolated by identity and grant"]
+            direction TB
+            HISTORY["Sessions and history"]
+            TASKS["Task context, events<br/>and artifacts"]
+            ATTACHMENTS["Private attachments"]
+            HISTORY ~~~ TASKS ~~~ ATTACHMENTS
+        end
+        CORE --> STORAGE
+
+        subgraph ADAPTER["Managed Agent CLIs"]
+            direction TB
+            PI["Pi"] ~~~ AGY["Antigravity"]
+            OC["OpenCode"] ~~~ GROK["Grok Build"]
+            CODEX["Codex CLI"] ~~~ KIMI["Kimi Code"]
+            CLAUDE["Claude Code"] ~~~ CODEBUDDY["CodeBuddy"]
+            DSH["DeepSeek Harness"] ~~~ ZCODE["ZCode"]
+        end
+        PERSONAL --> ADAPTER
+        DELEGATE --> ADAPTER
+        CONSUMER --> ADAPTER
+    end
+
+    subgraph AUTHZONE["Agenux Console"]
+        direction LR
+        AUTH["OAuth authorization<br/>Sign-in · Anonymous access"]
+        APPTOOLS["Application tool permissions<br/>Scopes · Allowed extension tools"]
+        subgraph CONTROL[" "]
+            direction TB
+            TOKEN["Token management<br/>Issue · Refresh<br/>Revoke"]
+            AUDIT["Audit and blocking<br/>Devices · Users<br/>Grants"]
+        end
+        REDIS[("Grants and DPoP replay protection<br/>Redis")]
+    end
+
+    JANUS <-->|OpenSSH / A2X| CORE
+    APP <-->|AI Service URL| GATEWAY
+    GATEWAY <-->|"Sessions · Capabilities · Tool calls"| CORE
+    GATEWAY <-->|"OAuth Authorization"| AUTHZONE
+    CORE <-->|Resource authorization| AUTHZONE
+
+    style GATEWAY fill:#e0f7f5,stroke:#127d80,color:#115e63
+    style AGENUX fill:#e2e5e9,stroke:#b8bfc8,color:#344054
+    style CORE fill:#f5f9ff,stroke:#397de4
+    style AUTHZONE fill:#fffaf3,stroke:#f28a2a
+    style ADAPTATION fill:transparent,stroke:transparent
+    style EXECUTION fill:transparent,stroke:transparent
+    style CONTROL fill:transparent,stroke:transparent
+    style TRANSPORT fill:#e0f1ff,stroke:#98c9ec,color:#174e80
+    style SSH fill:#f3f9ff,stroke:#9bc6ef,color:#174e80
+    style HTTPS fill:#eefcf9,stroke:#90d8cf,color:#116459
+    style POLICY fill:#ebe8ff,stroke:#c0b7ed,color:#493b8e
+    style REGISTRY fill:#dff5ed,stroke:#95d2bc,color:#126348
+    style DRIVER fill:#dcf4f7,stroke:#91d0da,color:#145a6d
+    style RUNTIME fill:#fff1d9,stroke:#ebc886,color:#864d09
+    style BROKER fill:#fce7ed,stroke:#e6afc2,color:#873453
+    style AUTH fill:#ffefcf,stroke:#e9c37b,color:#864d09
+    style TOKEN fill:#dcf5ed,stroke:#95d2bc,color:#126348
+    style AUDIT fill:#fce5e7,stroke:#e9abb3,color:#8d3344
+    style REDIS fill:#e8ebff,stroke:#b4bfed,color:#3c4f93
+    style ADAPTER fill:#e8f7ed,stroke:#30a960
+    style INPUTS fill:transparent,stroke:transparent
+    style TOOLS fill:#e0f7f5,stroke:#72c4bf,color:#10665e
+    style APPTOOLS fill:#e0f7f5,stroke:#72c4bf,color:#10665e
+    style MEDIA fill:#ffecec,stroke:#edb3ad,color:#9b423c
+    style STORAGE fill:#fafbff,stroke:#93a8c2,color:#263e5b
+    style HISTORY fill:#e4f1ff,stroke:#add1fa,color:#175da6
+    style TASKS fill:#f1eaff,stroke:#cdb9f3,color:#6743a2
+    style ATTACHMENTS fill:#ddf7ef,stroke:#95d9c6,color:#0c715e

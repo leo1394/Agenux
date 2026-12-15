@@ -5,6 +5,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/execution/process"
     "context"
     "errors"
     "io"
@@ -18,7 +19,7 @@ import (
     "github.com/creack/pty"
 )
 
-var ErrPlan=errors.New("invalid local PTY plan")
+var ErrPlan=process.ErrPlan
 var ErrClosed=errors.New("PTY closed")
 
 type LocalPTY struct {

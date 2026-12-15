@@ -42,6 +42,6 @@ func StartLocalNativePlan(ctx context.Context,owner identity.Principal,sid strin
 func IsolatedStarter(socket string)PlanStarter{
     return func(ctx context.Context,owner identity.Principal,sid string,plan adapter.Plan,cols,rows int)(ProcessPTY,error){
         if !identity.ValidPrincipalID(owner.ID)||!identity.ValidPrincipalID(sid){return nil,ErrIsolation}
-        return DialIsolated(ctx,socket,BrokerRequest{Version:1,Principal:owner.ID,Session:sid,Plan:plan,Cols:cols,Rows:rows})
+        return DialIsolated(ctx,socket,BrokerRequest{Delegation:nativeRoute(ctx),Version:1,Principal:owner.ID,Session:sid,Plan:plan,Cols:cols,Rows:rows})
     }
 }

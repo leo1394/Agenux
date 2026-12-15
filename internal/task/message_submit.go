@@ -1,6 +1,7 @@
 package task
 
 import (
+    "agenux-cli/internal/attachment"
     "agenux-cli/internal/identity"
     "encoding/json"
     "strings"
@@ -12,6 +13,7 @@ func (l *Ledger) submitMessage(p identity.Principal,gid,credential string,raw,pu
     var result Task
     err:=l.change(func(d *document)error{
         g,err:=l.authorize(d,p,gid,credential);if err!=nil{return err}
+        if g.Native{return ErrDenied}
         message,text,dispatch,err:=parseMessage(raw,l.media[g.Profile]);if err!=nil{return err};body,_:=json.Marshal(message)
         for _,t:=range d.Tasks{if t.GrantID!=gid{continue};for _,prior:=range t.Messages{if prior.MessageID==message.MessageID{
             saved,_:=json.Marshal(prior);if string(saved)!=string(body)||dispatch!=nil&&!sameDispatch(t.Dispatch,dispatch){return ErrA2AInput};result=t;return nil
@@ -20,7 +22,7 @@ func (l *Ledger) submitMessage(p identity.Principal,gid,credential string,raw,pu
             for i:=range d.Tasks{t:=&d.Tasks[i];if t.ID!=message.TaskID||t.GrantID!=gid{continue}
                 if t.State!="auth"&&t.State!="input"{if terminalTask(t.State){return ErrA2ATerminal};return ErrA2AInput}
                 if message.ContextID!=""&&message.ContextID!=t.ContextID||dispatch!=nil&&!sameDispatch(t.Dispatch,dispatch)||len(t.Messages)>=100||utf16Length(t.Text)+1+utf16Length(text)>65536{return ErrA2AInput}
-                if attachmentSize(append(append([]Message(nil),t.Messages...),message))>349528{return ErrA2AInput}
+                if attachmentSize(append(append([]Message(nil),t.Messages...),message))>attachment.MaxEncodedTaskBytes{return ErrA2AInput}
                 t.Text+="\n"+text;t.Messages=append(t.Messages,message);t.AttemptID="";t.Failure=nil;t.Usage=nil
                 if err=l.event(d,t,"queued","");err!=nil{return err};result=*t;if len(push)>0{_,err=l.addPush(d,gid,result,push);return err};return nil
             };return ErrA2ANotFound
@@ -61,8 +63,8 @@ func contextHistory(t Task)string{
 }
 
 func attachmentSize(messages []Message)int{
-    size:=0;for _,m:=range messages{for _,part:=range m.Parts{kind,_:=messageString(part,"mediaType");if kind=="image/png"||kind=="application/pdf"{raw,_:=messageString(part,"raw");size+=len(raw)}}};return size
+    size:=0;for _,m:=range messages{for _,part:=range m.Parts{kind,_:=messageString(part,"mediaType");if attachment.TaskMedia(kind){raw,_:=messageString(part,"raw");size+=len(raw)}}};return size
 }
 func taskAttachments(t Task)[]map[string]json.RawMessage{
-    result:=[]map[string]json.RawMessage{};for _,m:=range t.Messages{for _,part:=range m.Parts{kind,_:=messageString(part,"mediaType");if kind=="image/png"||kind=="application/pdf"{copy:=map[string]json.RawMessage{};for key,value:=range part{copy[key]=append(json.RawMessage(nil),value...)};result=append(result,copy)}}};return result
+    result:=[]map[string]json.RawMessage{};for _,m:=range t.Messages{for _,part:=range m.Parts{kind,_:=messageString(part,"mediaType");if attachment.TaskMedia(kind){copy:=map[string]json.RawMessage{};for key,value:=range part{copy[key]=append(json.RawMessage(nil),value...)};result=append(result,copy)}}};return result
 }

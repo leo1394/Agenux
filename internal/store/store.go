@@ -4,7 +4,6 @@ package store
 
 import (
     "errors"
-    "io"
     "os"
     "path/filepath"
     "strings"
@@ -31,7 +30,7 @@ func OpenCandidate(home string)(*Store,error){
     for _,name:=range []string{"service-lock.sqlite","scheduler.sqlite","workspace-migration.json"}{
         if _,err:=os.Lstat(filepath.Join(home,name));err==nil{return nil,ErrUnsafe}else if !os.IsNotExist(err){return nil,err}
     }
-    fd,err:=syscall.Open(filepath.Join(home,"go-core.lock"),syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0600)
+    fd,err:=syscall.Open(filepath.Join(home,"go-core.lock"),syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0600)
     if err!=nil{return nil,ErrUnsafe}
     file:=os.NewFile(uintptr(fd),"go-core.lock")
     if err=privateFile(file,0600,0);err!=nil{file.Close();return nil,err}
@@ -77,11 +76,7 @@ func (tx *Tx) Read(name string,max int64,mode os.FileMode)([]byte,error){
     tx.mu.Lock();defer tx.mu.Unlock()
     if !tx.active{return nil,ErrClosed}
     if !validName(name)||max<0||max>1048576{return nil,ErrUnsafe}
-    fd,err:=syscall.Open(filepath.Join(tx.home,name),syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0)
-    if err!=nil{if err==syscall.ENOENT{return nil,os.ErrNotExist};return nil,ErrUnsafe}
-    file:=os.NewFile(uintptr(fd),name);defer file.Close()
-    if err:=privateFile(file,mode,max);err!=nil{return nil,err}
-    data,err:=io.ReadAll(io.LimitReader(file,max+1));if int64(len(data))>max{return nil,ErrUnsafe};return data,err
+    return readPrivate(filepath.Join(tx.home,name),max,mode)
 }
 
 // Write atomically replaces one file. It is not a multi-file transaction.
@@ -91,17 +86,5 @@ func (tx *Tx) Write(name string,data []byte)error{
     tx.mu.Lock();defer tx.mu.Unlock()
     if !tx.active{return ErrClosed}
     if !validName(name)||len(data)>1048576{return ErrUnsafe}
-    target:=filepath.Join(tx.home,name)
-    if st,err:=os.Lstat(target);err==nil{
-        stat,ok:=st.Sys().(*syscall.Stat_t)
-        if !ok||!st.Mode().IsRegular()||st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky)!=0||stat.Uid!=uint32(os.Getuid())||stat.Nlink!=1||st.Mode().Perm()!=0600{return ErrUnsafe}
-    }else if !os.IsNotExist(err){return err}
-    file,err:=os.CreateTemp(tx.home,".go-state-");if err!=nil{return err}
-    tmp:=file.Name();defer os.Remove(tmp)
-    if _,err=file.Write(data);err!=nil{file.Close();return err}
-    if err=file.Sync();err!=nil{file.Close();return err}
-    if err=file.Close();err!=nil{return err}
-    if err=os.Rename(tmp,target);err!=nil{return err}
-    dir,err:=os.Open(tx.home);if err!=nil{return err};defer dir.Close()
-    return dir.Sync()
+    return replace(filepath.Join(tx.home,name),func(f *os.File)error{_,err:=f.Write(data);return err})
 }

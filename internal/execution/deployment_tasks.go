@@ -1,6 +1,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/attachment"
     "agenux-cli/internal/task"
     "os"
 )
@@ -17,11 +18,13 @@ func deploymentTasks(profiles map[string]IsolatedProfile,requested []task.Profil
     result:=[]task.Profile{};names:=map[string]bool{}
     for _,contract:=range requested{
         if !fixedTaskName.MatchString(contract.Name)||names[contract.Name]||len(profiles)==0{return nil,ErrIsolation};names[contract.Name]=true
-        media:=map[string]bool{};for _,kind:=range contract.InputMedia{if kind!="image/png"&&kind!="application/pdf"||media[kind]{return nil,ErrIsolation};media[kind]=true}
+        media:=map[string]bool{};for _,kind:=range contract.InputMedia{if !attachment.TaskMedia(kind)||media[kind]{return nil,ErrIsolation};media[kind]=true}
         for _,profile:=range profiles{
             var selected *FixedTaskProfile
             for i:=range profile.Tasks{if profile.Tasks[i].Name==contract.Name{if selected!=nil{return nil,ErrIsolation};selected=&profile.Tasks[i]}}
             if selected==nil||!validFixedProfile(*selected){return nil,ErrIsolation}
+            if contract.Native!=(selected.Protocol=="native"){return nil,ErrIsolation}
+            if contract.Native&&(profile.TaskExecutor==nil||len(media)!=0||contract.RequireInput){return nil,ErrIsolation}
             // Text-only fixtures do not receive stdin. Pi PDFs require the
             // separately pinned converter; JSON executors receive typed parts.
             if selected.Protocol=="text"&&len(media)>0{return nil,ErrIsolation}

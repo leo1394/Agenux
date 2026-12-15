@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/execution/process"
     "agenux-cli/internal/adapter"
     "context"
     "encoding/json"
@@ -35,13 +36,13 @@ func TestPinnedOpenCodeConversation(t *testing.T){
     raw,_:=json.Marshal(config)
     plan:=adapter.Plan{Executable:binary,Directory:root,Environment:[]string{"HOME="+root,"XDG_DATA_HOME="+root+"/data","XDG_CONFIG_HOME="+root+"/config","XDG_CACHE_HOME="+root+"/cache","PATH=/usr/bin:/bin","OPENCODE_DISABLE_MODELS_FETCH=true","OPENCODE_CONFIG_CONTENT="+string(raw)}}
     ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
-    id,err:=createOpenCode(ctx,plan,nil);if err!=nil{t.Fatal("native create",err)};plan.NativeID=id
+    id,err:=process.CreateOpenCode(ctx,plan,nil);if err!=nil{t.Fatal("native create",err)};plan.NativeID=id
     for i:=1;i<=2;i++{
-        err=withOpenCode(ctx,plan,nil,func(ctx context.Context,endpoint,password string)error{
-            api:=newOpenCodeAPI(endpoint,password,root);reply,e:=api.turn(ctx,id,PiTurnRequest{Text:"Reply with fixed synthetic response. Do not use tools.",Catalog:"[]",Model:&PiModel{Provider:"fixture",ID:"test"}});if e!=nil{return e};if reply.Text!=fmt.Sprintf("NATIVE_REPLY_%d",i){t.Error("wrong native reply")};return nil
+        err=process.WithOpenCode(ctx,plan,nil,func(ctx context.Context,endpoint,password string)error{
+            api:=adapter.NewOpenCodeAPI(endpoint,password,root);reply,e:=api.Turn(ctx,id,PiTurnRequest{Text:"Reply with fixed synthetic response. Do not use tools.",Catalog:"[]",Model:&PiModel{Provider:"fixture",ID:"test"}});if e!=nil{return e};if reply.Text!=fmt.Sprintf("NATIVE_REPLY_%d",i){t.Error("wrong native reply")};return nil
         });if err!=nil{t.Fatal("native turn",i,err)}
     }
-    err=withOpenCode(ctx,plan,nil,func(ctx context.Context,endpoint,password string)error{
-        api:=newOpenCodeAPI(endpoint,password,root);page,e:=api.history(ctx,id,nil);if e!=nil{return e};if len(page.Messages)!=4||page.Messages[3].Text!="NATIVE_REPLY_2"{t.Error("native history not retained",len(page.Messages))};catalog,e:=api.catalog(ctx);if e!=nil{return e};encoded,_:=json.Marshal(catalog);if !strings.Contains(string(encoded),`"provider":"fixture"`){t.Error("configured model missing")};return nil
+    err=process.WithOpenCode(ctx,plan,nil,func(ctx context.Context,endpoint,password string)error{
+        api:=adapter.NewOpenCodeAPI(endpoint,password,root);page,e:=api.History(ctx,id,nil);if e!=nil{return e};if len(page.Messages)!=4||page.Messages[3].Text!="NATIVE_REPLY_2"{t.Error("native history not retained",len(page.Messages))};catalog,e:=api.Catalog(ctx);if e!=nil{return e};encoded,_:=json.Marshal(catalog);if !strings.Contains(string(encoded),`"provider":"fixture"`){t.Error("configured model missing")};return nil
     });if err!=nil{t.Fatal("native read",err)};if calls.Load()!=2||!contextSeen.Load(){t.Fatal("same native context not retained",calls.Load(),contextSeen.Load())}
 }

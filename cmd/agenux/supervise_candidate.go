@@ -1,6 +1,8 @@
 package main
 
 import (
+    "agenux-cli/internal/runtime"
+    "agenux-cli/internal/adapter"
     "agenux-cli/internal/core"
     "agenux-cli/internal/deployment"
     "agenux-cli/internal/execution"
@@ -11,12 +13,14 @@ import (
     "encoding/json"
     "errors"
     "io"
+    "log"
     "net"
     "os"
     "os/exec"
     "os/signal"
     "os/user"
     "path/filepath"
+    "runtime"
     "strconv"
     "syscall"
     "time"
@@ -39,7 +43,7 @@ func readCandidateDeployment(path string)(candidateDeployment,error){
     if st.Mode().Perm()!=0600||st.Size()>65536{return c,errors.New("invalid candidate deployment file")}
     decoder:=json.NewDecoder(io.LimitReader(file,65537));decoder.DisallowUnknownFields()
     if decoder.Decode(&c)!=nil||decoder.Decode(new(any))!=io.EOF||!validDeploymentScope(c)||!instanceNamePattern.MatchString(c.Core.InstanceName)||len(c.Allowed)==0||len(c.Allowed)>128{return c,errors.New("invalid candidate deployment")}
-    if !identity.ValidPrincipalID(c.Core.InstanceID)||(c.Core.AgentType!="pi"&&c.Core.AgentType!="opencode")||!filepath.IsAbs(c.Core.Home)||filepath.Clean(c.Core.Home)!=c.Core.Home{return c,errors.New("invalid candidate core binding")}
+    if !identity.ValidPrincipalID(c.Core.InstanceID)||!adapter.Lookup(c.Core.AgentType).System()||!filepath.IsAbs(c.Core.Home)||filepath.Clean(c.Core.Home)!=c.Core.Home{return c,errors.New("invalid candidate core binding")}
     for _,binary:=range []string{c.Binary,c.BrokerBinary}{if execution.ValidateAdministratorPath(binary,false)!=nil{return c,errors.New("untrusted candidate binary")}}
     if c.PublicSocket==c.BrokerSocket{return c,errors.New("candidate socket collision")}
     for _,socket:=range []string{c.PublicSocket,c.BrokerSocket}{if !filepath.IsAbs(socket)||filepath.Clean(socket)!=socket||execution.ValidateAdministratorPath(filepath.Dir(socket),true)!=nil{return c,errors.New("unsafe candidate socket directory")}}
@@ -72,7 +76,7 @@ func deploymentRuntime(config candidateDeployment,requireState bool)(core.Runtim
     if err=candidateAccounts(config.Allowed);err!=nil{return core.Runtime{},0,0,nil,err}
     tasks,err:=policy.DeploymentTasks(config.Tasks);if err!=nil{return core.Runtime{},0,0,nil,err}
     runtimeConfig:=core.Runtime{Core:config.Core,BrokerSocket:config.BrokerSocket,RunRoot:runRoot,Profiles:map[string]core.ExecutionProfile{},Tasks:tasks}
-    for _,profile:=range profiles{if profile.Native.Type!=config.Core.AgentType{return core.Runtime{},0,0,nil,errors.New("candidate policy type mismatch")};runtimeConfig.Profiles[profile.Principal]=core.ExecutionProfile{UID:profile.UID,Native:profile.Native,External:profile.External,History:profile.History}}
+    for _,profile:=range profiles{if profile.Native.Type!=config.Core.AgentType{return core.Runtime{},0,0,nil,errors.New("candidate policy type mismatch")};runtimeConfig.Profiles[profile.Principal]=core.ExecutionProfile{UID:profile.UID,Native:profile.Native,TaskExecutor:profile.TaskExecutor,External:profile.External,History:profile.History}}
     if config.Scope=="production"{if err=verifyProductionPins(config,profiles);err!=nil{return core.Runtime{},0,0,nil,err}}
     var mapping struct{LegacyPrincipalID string `json:"legacyPrincipalId"`;Principals []identity.Principal `json:"principals"`}
     if requireState{if err=readTrustedManagementConfig(filepath.Join(config.Core.Home,"principals.json"),uid,&mapping);err!=nil{return core.Runtime{},0,0,nil,err}}else{mapping.Principals=config.Principals;if len(config.Principals)>0{mapping.LegacyPrincipalID=config.Principals[0].ID}}
@@ -104,7 +108,9 @@ func superviseCandidate(path string)error{
     marker:=filepath.Join(filepath.Dir(path),"ready")
     if err=candidateReadyFile(marker,false);err!=nil{return err}
     broker:=supervisor.Step{Name:"execution-broker",Start:func(ctx context.Context)(supervisor.Child,error){
-        command:=exec.Command(config.BrokerBinary,"--policy",config.Policy,"--socket",config.BrokerSocket);command.Env=[]string{"PATH=/usr/bin:/bin"};command.Stderr=os.Stderr
+        args:=[]string{"--policy",config.Policy,"--socket",config.BrokerSocket}
+        if adapter.Lookup(config.Core.AgentType).Protocol()==adapter.ThreadProtocol{args=append(args,"--instance-id",config.Core.InstanceID)}
+        command:=exec.Command(config.BrokerBinary,args...);command.Env=[]string{"PATH=/usr/bin:/bin"};command.Stderr=os.Stderr
         return supervisor.StartCommand(ctx,command)
     },Ready:func(ctx context.Context)error{
         ticker:=time.NewTicker(50*time.Millisecond);defer ticker.Stop()
@@ -119,9 +125,58 @@ func superviseCandidate(path string)error{
         select{case e:=<-result:return e;case <-ctx.Done():readyRead.Close();return ctx.Err()}
     }}
     published:=false
-    hooks:=supervisor.Hooks{Publish:func()error{allow:=true;if config.Scope=="production"{var e error;allow,e=deployment.AdmissionReady(path,config.Binary,config.Core.InstanceName);if e!=nil{return e}};if allow{if err:=access.Allow(ctx,config.Allowed);err!=nil{return err}};if err:=candidateReadyFile(marker,true);err!=nil{return err};published=true;return nil},Withdraw:func()error{
-        cleanup,stop:=context.WithTimeout(context.Background(),5*time.Second);defer stop();aclErr:=access.Deny(cleanup);listener.Close();return errors.Join(aclErr,candidateReadyFile(marker,false))
-    },Refresh:func(ctx context.Context)error{if err:=candidateAccounts(config.Allowed);err!=nil{return err};if !published{return access.Deny(ctx)};return nil}}
+    var updates runtimeSchedule
+    defer updates.stop()
+    var withdraw func()error
+    var admission os.FileInfo
+    var retryPublication time.Time
+    unpublish:=func()error{
+        admission=nil
+        if withdraw==nil{return nil}
+        release:=withdraw;withdraw=nil;return release()
+    }
+    // An installation may commit admission after the supervisor is ready.
+    // Follow that marker without publishing a candidate or a staged service.
+    refreshRuntime:=func(verified bool)error{
+        if runtime.GOOS!="linux"||config.Scope!="production"||adapter.Lookup(config.Core.AgentType).Text==adapter.NoText{return nil}
+        current,e:=os.Lstat(filepath.Join(filepath.Dir(path),"admission.json"))
+        if os.IsNotExist(e){return unpublish()}
+        if e!=nil{return e}
+        if admission!=nil&&os.SameFile(current,admission)&&current.ModTime()==admission.ModTime(){
+            if withdraw!=nil||time.Now().Before(retryPublication){return nil}
+        }
+        if e=unpublish();e!=nil{return e}
+        if !verified{
+            allowed,e:=deployment.AdmissionReady(path,config.Binary,config.Core.InstanceName)
+            if e!=nil||!allowed{return e}
+        }
+        profiles:=make([]adapter.Profile,0,len(runtimeConfig.Profiles))
+        for _,profile:=range runtimeConfig.Profiles{profiles=append(profiles,profile.Native)}
+        withdraw,e=agentruntime.PublishRuntime(config.Core.InstanceName,config.Core.InstanceID,uid,profiles)
+        // An instance with several distinct native profiles can still serve
+        // SSH. Do not guess a profile or stop SSH on a publication failure.
+        if e!=nil{
+            // An upgrade may temporarily hold the selector lock during startup.
+            retryPublication=time.Now().Add(30*time.Second)
+            log.Printf("event=runtime-binding-unavailable instance=%s",config.Core.InstanceName)
+        }
+        admission=current
+        return nil
+    }
+    hooks:=supervisor.Hooks{Publish:func()error{
+        allow:=true
+        if config.Scope=="production"{var e error;allow,e=deployment.AdmissionReady(path,config.Binary,config.Core.InstanceName);if e!=nil{return e}}
+        if allow{
+            if err:=access.Allow(ctx,config.Allowed);err!=nil{return err}
+            if err:=refreshRuntime(true);err!=nil{return err}
+        }
+        if err:=candidateReadyFile(marker,true);err!=nil{return err};published=true;return nil
+    },Withdraw:func()error{
+        runtimeErr:=unpublish()
+        cleanup,stop:=context.WithTimeout(context.Background(),5*time.Second);defer stop();aclErr:=access.Deny(cleanup);listener.Close();return errors.Join(runtimeErr,aclErr,candidateReadyFile(marker,false))
+    },Refresh:func(ctx context.Context)error{if err:=candidateAccounts(config.Allowed);err!=nil{return err};if !published{return access.Deny(ctx)}
+        if config.Scope=="production"{updates.tick(ctx,time.Now(),path,config)}
+        return refreshRuntime(false)}}
     err=supervisor.Run(ctx,[]supervisor.Step{broker,control},hooks,supervisor.Options{ReadyTimeout:20*time.Second,StopTimeout:10*time.Second,RefreshInterval:2*time.Second})
     if errors.Is(err,context.Canceled){return nil};return err
 }

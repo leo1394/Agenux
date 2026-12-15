@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/platform"
     "agenux-cli/internal/adapter"
     "agenux-cli/internal/identity"
     "bytes"
@@ -22,7 +23,7 @@ import (
 
 // Broker traffic is private launcher IPC, not an A2X or CLI command surface.
 // The root policy remains the authority; the requester cannot select UID/GID.
-type BrokerRequest struct{Version int;Operation string;ProjectID string;Principal string;Session string;Plan adapter.Plan;Cols,Rows int;Run *RunSpec;Task *FixedTaskRequest;Before *int;External *ExternalRequest;Extension *ExtensionRequest;HistoryImport *HistoryImportRequest;PiTurn *PiTurnRequest;OpenCode *OpenCodeRequest}
+type BrokerRequest struct{Delegation *NativeRoute `json:",omitempty"`;Version int;Operation string;ProjectID string;Principal string;Session string;Plan adapter.Plan;Cols,Rows int;Run *RunSpec;Task *FixedTaskRequest;Before *int;External *ExternalRequest;Extension *ExtensionRequest;HistoryImport *HistoryImportRequest;PiTurn *PiTurnRequest;OpenCode *OpenCodeRequest}
 func peerUID(conn *net.UnixConn)(uint32,error){
     raw,err:=conn.SyscallConn();if err!=nil{return 0,err};var uid uint32;var lookup error
     err=raw.Control(func(fd uintptr){uid,lookup=identity.PeerUID(int(fd))});if err!=nil{return 0,err};return uid,lookup
@@ -39,6 +40,8 @@ func ServeBrokerConnection(conn *net.UnixConn,policy *IsolatedPolicy)error{
     data:=make([]byte,length);if _,err=io.ReadFull(conn,data);err!=nil{return ErrIsolation}
     var request BrokerRequest;decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
     if decoder.Decode(&request)!=nil||decoder.Decode(new(any))!=io.EOF||request.Version!=1{return ErrIsolation}
+    capacity:=&policy.executionSlots
+    policy,err=policy.routed(request);if err!=nil{return err}
     if request.Operation!="task"&&request.Task!=nil||request.Operation!="task"&&request.Operation!="pi-turn"&&request.Operation!="opencode"&&length>65536{return ErrIsolation}
     if request.Operation!="opencode"&&request.OpenCode!=nil{return ErrIsolation}
     if request.Operation!="history"&&request.Before!=nil{return ErrIsolation}
@@ -54,9 +57,7 @@ func ServeBrokerConnection(conn *net.UnixConn,policy *IsolatedPolicy)error{
     if request.ProjectID!=""{return ErrIsolation}
     key:=request.Principal+":"+request.Session
     if request.Operation=="opencode"&&request.OpenCode!=nil&&request.OpenCode.Method=="history"{key+=":history"}
-    policy.mu.Lock();if policy.active==nil{policy.active=map[string]bool{}}
-    if policy.active[key]||len(policy.active)>=32{policy.mu.Unlock();return ErrIsolation};policy.active[key]=true;policy.mu.Unlock()
-    var released sync.Once;release:=func(){released.Do(func(){policy.mu.Lock();delete(policy.active,key);policy.mu.Unlock()})};defer release()
+    release,err:=capacity.reserveExecution(key,32);if err!=nil{return err};defer release()
     if request.Operation=="opencode"{return policy.serveOpenCode(conn,request,release)}
     if request.Operation=="pi-turn"{return policy.servePiTurn(conn,request,release)}
     if request.Operation=="history-import"{return serveHistoryImport(conn,policy,request)}
@@ -137,7 +138,7 @@ func (p *RemotePTY) Shutdown(ctx context.Context)error{
 // ListenBroker never unlinks an existing socket. Deployment must establish the
 // root-owned parent and explicitly remove a stale endpoint after owner checks.
 func ListenBroker(ctx context.Context,path string,policy *IsolatedPolicy)error{
-    if ctx==nil||policy==nil||os.Geteuid()!=0||!filepath.IsAbs(path)||rootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
+    if ctx==nil||policy==nil||os.Geteuid()!=0||!filepath.IsAbs(path)||platform.RootPath(filepath.Dir(path),true)!=nil{return ErrIsolation}
     if _,err:=os.Lstat(path);!os.IsNotExist(err){return ErrIsolation}
     listener,err:=net.ListenUnix("unix",&net.UnixAddr{Name:path,Net:"unix"});if err!=nil{return ErrIsolation};defer listener.Close()
     if os.Chown(path,0,int(policy.controlGID))!=nil||os.Chmod(path,0660)!=nil{return ErrIsolation}
@@ -150,4 +151,15 @@ func ListenBroker(ctx context.Context,path string,policy *IsolatedPolicy)error{
         mu.Lock();if len(peers)>=32||ctx.Err()!=nil{mu.Unlock();peer.Close();continue};peers[peer]=true;workers.Add(1);mu.Unlock()
         go func(){defer workers.Done();ServeBrokerConnection(peer,policy);mu.Lock();delete(peers,peer);mu.Unlock()}()
     }
+}
+
+type executionSlots struct{mu sync.Mutex;active map[string]bool}
+
+func(policy *executionSlots)reserveExecution(key string,limit int)(func(),error){
+    policy.mu.Lock();defer policy.mu.Unlock()
+    if policy.active==nil{policy.active=map[string]bool{}}
+    if policy.active[key]||len(policy.active)>=limit{return nil,ErrIsolation}
+    policy.active[key]=true
+    var released sync.Once
+    return func(){released.Do(func(){policy.mu.Lock();delete(policy.active,key);policy.mu.Unlock()})},nil
 }

@@ -61,7 +61,7 @@ func (p *terminalPeer) stream(ctx context.Context,job *execution.Managed,q <-cha
         if method!=""{if p.notify(method,params)!=nil{return}}
     }}}()
 }
-var errTerminalParams=errors.New("INVALID_TERMINAL_PARAMS")
+var errTerminalParams=execution.ErrParameters
 var errBusy=errors.New("Session busy")
 func decodeParams(p map[string]json.RawMessage,target any)error{
     data,err:=json.Marshal(p);if err!=nil{return errTerminalParams}
@@ -70,7 +70,7 @@ func decodeParams(p map[string]json.RawMessage,target any)error{
     if json.Unmarshal(data,target)!=nil{return errTerminalParams};return nil
 }
 func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,method string,p map[string]json.RawMessage)(any,error){
-    principal,err:=auth.Authorize();if err!=nil{return nil,err}
+    principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return nil,err}
     sid:=stringParam(p,"sessionId")
     if _,err=s.sessions.Find(principal,sid);err!=nil{return nil,err}
     r:=s.terminals;if r==nil{return nil,errUnsupported}
@@ -103,11 +103,12 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
             if params.AfterSeq>0{return nil,terminal.ErrRun}
             if params.Cols<1||params.Cols>4096||params.Rows<1||params.Rows>4096{return nil,terminal.ErrDimensions}
             if params.Mode!=nil&&*params.Mode!="control"&&*params.Mode!="view"{return nil,terminal.ErrMode}
+            if !s.canStartLocked(){return nil,errBusy}
             if len(r.jobs)>=32&&job==nil{return nil,terminal.ErrLimit}
-            job,err=r.launch(auth.Context(),principal,sid,params.Cols,params.Rows,peer.catalog);if err!=nil{return nil,err};r.jobs[key]=job
+            job,err=r.launch(s.operationContext(auth),principal,sid,params.Cols,params.Rows,peer.catalog);if err!=nil{return nil,err};r.jobs[key]=job
         }
         result,q,err:=job.Attach(peer.id,peer.catalog,params);if err!=nil{return nil,err}
-        result.ObserveOnly=observer;peer.stream(auth.Context(),job,q,sid);return result,nil
+        result.ObserveOnly=observer;peer.stream(s.operationContext(auth),job,q,sid);return result,nil
     }
     if job==nil||peer.job!=job||!job.Attached(peer.id)||stringParam(p,"attachmentId")!=peer.id{return nil,session.ErrNotFound}
     var control terminal.ControlParams;if err=decodeParams(p,&control);err!=nil{return nil,err}
@@ -123,7 +124,7 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
 }
 
 func (s *Server) deleteTerminalSession(auth *identity.Connection,sid string)error{
-    principal,err:=auth.Authorize();if err!=nil{return err}
+    principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return err}
     if _,err=s.sessions.Find(principal,sid);err!=nil{return err}
     r:=s.terminals;r.mu.Lock();defer r.mu.Unlock();key:=principal.ID+":"+sid
     if r.turns[key]!=nil{return errBusy}

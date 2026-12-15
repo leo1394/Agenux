@@ -16,6 +16,6 @@ func TestListenerShutdownWaitsForAcceptedConnections(t *testing.T){
         peer,err:=net.DialUnix("unix",nil,listener.Addr().(*net.UnixAddr));if err!=nil{t.Fatal(err)};defer peer.Close();initialized(t,rpc(peer))
         if cancelContext{cancel()}else{listener.Close()}
         select{case err:=<-done:if cancelContext&&err!=nil{t.Fatal(err)};case <-time.After(3*time.Second):t.Fatal("listener cleanup blocked")}
-        server.mu.Lock();remaining:=len(server.peers);server.mu.Unlock();if remaining!=0{t.Fatal("accepted connection remained after listener return")}
+        server.mu.Lock();remaining:=server.peers.Count();server.mu.Unlock();if remaining!=0{t.Fatal("accepted connection remained after listener return")}
     })}
 }

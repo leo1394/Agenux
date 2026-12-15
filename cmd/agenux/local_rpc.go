@@ -2,7 +2,7 @@ package main
 
 import (
     "agenux-cli/internal/identity"
-    "agenux-cli/internal/transport"
+    "agenux-cli/internal/transport/a2x"
     "context"
     "encoding/json"
     "errors"
@@ -21,7 +21,7 @@ type localPacket struct{value map[string]json.RawMessage;err error}
 type localRPC struct{peer *net.UnixConn;ctx context.Context;cancel context.CancelFunc;incoming chan localPacket;pending []map[string]json.RawMessage;pendingBytes int;sequence int;done chan struct{}}
 func newLocalRPC(parent context.Context,peer *net.UnixConn)*localRPC{
     ctx,cancel:=context.WithCancel(parent);c:=&localRPC{peer:peer,ctx:ctx,cancel:cancel,incoming:make(chan localPacket,8),done:make(chan struct{})}
-    go func(){defer close(c.done);reader:=transport.NewReader(peer);for{v,e:=reader.Read();select{case c.incoming<-localPacket{v,e}:case <-ctx.Done():return};if e!=nil{return}}}()
+    go func(){defer close(c.done);reader:=a2x.NewReader(peer);for{v,e:=reader.Read();select{case c.incoming<-localPacket{v,e}:case <-ctx.Done():return};if e!=nil{return}}}()
     go func(){<-ctx.Done();peer.Close()}();return c
 }
 func (c *localRPC) close(){c.cancel();c.peer.Close();<-c.done}

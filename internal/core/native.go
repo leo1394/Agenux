@@ -12,7 +12,7 @@ import (
 // any connection; no RPC can install or change a profile/launcher.
 func (s *Server) wireNative(profile adapter.Profile,create adapter.Creator,start execution.PlanStarter)error{
     s.mu.Lock();defer s.mu.Unlock()
-    if s.closed||len(s.peers)!=0||s.terminals!=nil||profile.Type!=s.config.AgentType{return ErrConfig}
+    if s.closed||s.peers.Count()!=0||s.terminals!=nil||profile.Type!=s.config.AgentType{return ErrConfig}
     native,err:=adapter.New(s.state,s.sessions,profile,create);if err!=nil{return err}
     launcher,err:=execution.NewNativeLauncher(native,start);if err!=nil{return err}
     s.terminals=&terminalRegistry{jobs:map[string]*execution.Managed{},launch:func(ctx context.Context,owner identity.Principal,sid string,cols,rows int,catalog string)(*execution.Managed,error){return launcher.Start(ctx,owner,sid,cols,rows,catalog)}}

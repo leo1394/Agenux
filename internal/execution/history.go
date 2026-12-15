@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/platform"
     "agenux-cli/internal/adapter"
     "agenux-cli/internal/identity"
     "bytes"
@@ -39,14 +40,14 @@ func RunHistoryWorker(directory,cursor string,output io.Writer)error{
 func (p *IsolatedPolicy) nativeHistory(ctx context.Context,request BrokerRequest)(adapter.HistoryPage,error){
     empty:=adapter.HistoryPage{}
     if os.Geteuid()!=0||p==nil||!identity.ValidPrincipalID(request.Session)||!identity.ValidPrincipalID(request.Principal)||request.Run!=nil||request.Task!=nil||request.ProjectID!=""||request.Cols!=0||request.Rows!=0||!reflect.DeepEqual(request.Plan,adapter.Plan{})||request.Before!=nil&&*request.Before<0{return empty,ErrIsolation}
-    profile,ok:=p.profiles[request.Principal];if !ok||profile.Native.Type!="pi"{return empty,ErrIsolation}
+    profile,ok:=p.profiles[request.Principal];if !ok||!adapter.Lookup(profile.Native.Type).UsesBridge(){return empty,ErrIsolation}
     directory:=filepath.Join(profile.Native.DataRoot,request.Principal,request.Session)
-    if rootPath(profile.Native.DataRoot,true)!=nil{return empty,ErrIsolation}
+    if platform.RootPath(profile.Native.DataRoot,true)!=nil{return empty,ErrIsolation}
     if _,err:=os.Lstat(filepath.Dir(directory));os.IsNotExist(err){return adapter.ReadPiHistory(bytes.NewReader(nil),request.Before)}
-    if rootPath(filepath.Dir(directory),true)!=nil{return empty,ErrIsolation}
+    if platform.RootPath(filepath.Dir(directory),true)!=nil{return empty,ErrIsolation}
     st,err:=os.Lstat(directory);if os.IsNotExist(err){return adapter.ReadPiHistory(bytes.NewReader(nil),request.Before)};if err!=nil{return empty,ErrIsolation};owner,ok:=st.Sys().(*syscall.Stat_t)
-    if !ok||!st.IsDir()||st.Mode().Perm()!=0700||owner.Uid!=profile.UID||owner.Gid!=profile.GID||!noExtendedACL(directory){return empty,ErrIsolation}
-    executable,err:=os.Executable();if err!=nil||rootPath(executable,false)!=nil{return empty,ErrIsolation}
+    if !ok||!st.IsDir()||st.Mode().Perm()!=0700||owner.Uid!=profile.UID||owner.Gid!=profile.GID||!platform.NoExtendedACL(directory){return empty,ErrIsolation}
+    executable,err:=os.Executable();if err!=nil||platform.RootPath(executable,false)!=nil{return empty,ErrIsolation}
     cursor:="last";if request.Before!=nil{cursor=strconv.Itoa(*request.Before)}
     childCtx,cancel:=context.WithTimeout(ctx,10*time.Second);defer cancel();output:=&taskOutput{limit:3100000,cancel:cancel}
     command:=exec.CommandContext(childCtx,executable,"--native-history",directory,cursor);command.Dir=directory;command.Env=[]string{"PATH=/usr/bin:/bin","LANG=C"};command.WaitDelay=time.Second
@@ -65,7 +66,7 @@ func ReadIsolatedHistory(ctx context.Context,socket,principal,sid string,before 
     empty:=adapter.HistoryPage{};if !identity.ValidPrincipalID(principal)||!identity.ValidPrincipalID(sid)||before!=nil&&*before<0{return empty,adapter.ErrHistory}
     conn,err:=connectBroker(ctx,socket);if err!=nil{return empty,err};defer conn.Close();conn.SetDeadline(time.Now().Add(20*time.Second))
     done:=make(chan struct{});defer close(done);go func(){select{case <-ctx.Done():conn.Close();case <-done:}}()
-    if writeTaskFrame(conn,BrokerRequest{Version:1,Operation:"history",Principal:principal,Session:sid,Before:before})!=nil{return empty,ErrIsolation}
+    if writeTaskFrame(conn,BrokerRequest{Delegation:nativeRoute(ctx),Version:1,Operation:"history",Principal:principal,Session:sid,Before:before})!=nil{return empty,ErrIsolation}
     var size uint32;if binary.Read(conn,binary.BigEndian,&size)!=nil||size==0||size>3100000{return empty,ErrIsolation}
     data:=make([]byte,size);if _,err=io.ReadFull(conn,data);err!=nil{return empty,ErrIsolation}
     var page adapter.HistoryPage;if json.Unmarshal(data,&page)!=nil||page.Messages==nil||len(page.Messages)>40{return empty,ErrIsolation};return page,nil

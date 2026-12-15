@@ -1,6 +1,7 @@
 package core
 
 import (
+    "agenux-cli/internal/adapter"
     "agenux-cli/internal/execution"
     "agenux-cli/internal/identity"
     "agenux-cli/internal/session"
@@ -12,7 +13,7 @@ import (
 )
 
 type rpcTurn struct{sid string;cancel context.CancelFunc;done chan struct{}}
-type nativeTurnFunc func(context.Context,identity.Principal,string,execution.PiTurnRequest,func(context.Context,execution.ToolRequest)(execution.ToolResult,error),func(string,string)error)(execution.PiTurnResult,error)
+type nativeTurnFunc func(context.Context,identity.Principal,string,adapter.TurnRequest,func(context.Context,execution.ToolRequest)(execution.ToolResult,error),func(string,string)error)(adapter.TurnResult,error)
 func textMessage(raw json.RawMessage)(string,string,error){
     var message struct{Kind,Role,MessageID,ContextID string;Parts []struct{Kind string;Text *string}}
     if json.Unmarshal(raw,&message)!=nil||message.Kind!="message"||message.Role!="user"||message.MessageID==""||len(message.MessageID)>256||len(message.Parts)==0||len(message.Parts)>128{return "","",errTerminalParams}
@@ -20,8 +21,8 @@ func textMessage(raw json.RawMessage)(string,string,error){
     text:=strings.Join(parts,"\n");if strings.TrimSpace(text)==""||len(text)>262144{return "","",errTerminalParams};if message.ContextID!=""&&!identity.ValidPrincipalID(message.ContextID){return "","",session.ErrNotFound};return text,message.ContextID,nil
 }
 func (s *Server) turnCall(auth *identity.Connection,peer *terminalPeer,method string,p map[string]json.RawMessage)(any,error){
-    owner,err:=auth.Authorize();if err!=nil{return nil,err};if s.nativeTurn==nil||s.terminals==nil{return nil,errUnsupported}
-    request:=execution.PiTurnRequest{Catalog:peer.catalog};sid:=stringParam(p,"sessionId")
+    owner,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return nil,err};if s.nativeTurn==nil||s.terminals==nil{return nil,errUnsupported}
+    request:=adapter.TurnRequest{Catalog:peer.catalog};sid:=stringParam(p,"sessionId")
     if method=="message/send"{
         if len(p)!=1{return nil,errTerminalParams};request.Text,sid,err=textMessage(p["message"]);if err!=nil{return nil,err}
         if sid==""{sid,err=s.sessions.Open(owner);if err!=nil{return nil,err}}else{if _,err=s.sessions.Usable(owner,sid);err!=nil{return nil,err}}
@@ -31,12 +32,13 @@ func (s *Server) turnCall(auth *identity.Connection,peer *terminalPeer,method st
         request.Text=stringParam(p,"text");if raw:=p["images"];len(raw)>0{if json.Unmarshal(raw,&request.Images)!=nil{return nil,errTerminalParams}};if raw:=p["model"];len(raw)>0&&string(raw)!="null"{if json.Unmarshal(raw,&request.Model)!=nil{return nil,errTerminalParams}}
         if sid!=peer.current{return nil,session.ErrNotFound}
     }
-    if execution.ValidatePiTurn(&request)!=nil{return nil,errTerminalParams}
+    if adapter.ValidateTurn(&request)!=nil{return nil,errTerminalParams}
     r:=s.terminals;r.mu.Lock();key:=owner.ID+":"+sid
     if _,err=s.sessions.Usable(owner,sid);err!=nil{r.mu.Unlock();return nil,err}
     if exclusive:=r.exclusive[key];exclusive!=""&&exclusive!=peer.id{r.mu.Unlock();return nil,errExclusive}
     if r.turns[key]!=nil{r.mu.Unlock();return nil,errBusy};if job:=r.jobs[key];job!=nil&&!job.Snapshot().Finished{r.mu.Unlock();return nil,errBusy}
-    ctx,cancel:=context.WithCancel(auth.Context());turn:=&rpcTurn{sid:sid,cancel:cancel,done:make(chan struct{})};if r.turns==nil{r.turns=map[string]*rpcTurn{}};r.turns[key]=turn;r.mu.Unlock()
+    if !s.canStartLocked(){r.mu.Unlock();return nil,errBusy}
+    ctx,cancel:=context.WithCancel(s.operationContext(auth));turn:=&rpcTurn{sid:sid,cancel:cancel,done:make(chan struct{})};if r.turns==nil{r.turns=map[string]*rpcTurn{}};r.turns[key]=turn;r.mu.Unlock()
     peer.calls.bindTurn(turn)
     defer func(){cancel();peer.calls.bind(nil);r.mu.Lock();delete(r.turns,key);close(turn.done);r.mu.Unlock()}()
     result,err:=s.nativeTurn(ctx,owner,sid,request,func(ctx context.Context,input execution.ToolRequest)(execution.ToolResult,error){return peer.calls.callBound(ctx,nil,turn,sid,input)},func(state,text string)error{data:=map[string]any{"sessionId":sid};if state!=""{data["phase"]=state};if text!=""{data["text"]=text};return peer.notify("task.delta",data)})
