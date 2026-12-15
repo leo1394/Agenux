@@ -3,6 +3,7 @@ package main
 import (
     "errors"
     "encoding/json"
+    "agenux-cli/internal/adapter"
     "agenux-cli/internal/execution"
     "fmt"
     "io"
@@ -26,19 +27,20 @@ type nativeManagementConfig struct {
     AgentExecutable string `json:"agent_executable"`
 }
 type nativeAgentContext struct{production *candidateDeployment;config *nativeManagementConfig;account *user.User;home string}
-type nativeAgentPlan struct{executable string;args,environment []string;directory string;credential *syscall.Credential}
+type nativeAgentPlan struct{executable string;args,environment []string;directory string;credential *syscall.Credential;release func()}
 func managementContext(reader managementReader,name string)(nativeAgentContext,error){
     var result nativeAgentContext
     base,_,_,err:=reader.paths(name);if err!=nil{return result,err}
     var header struct{Scope string};headerErr:=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&header)
     if headerErr==nil&&header.Scope=="production"{
-        deployment,e:=readCandidateDeployment(filepath.Join(base,"config.json"));if e!=nil{return result,e};_,uid,_,account,e:=deploymentRuntime(deployment,true);if e!=nil{return result,e};if uid==0{return result,errors.New("root control identity refused")};result.production=&deployment;result.account=account;result.home=deployment.Core.Home;result.config=&nativeManagementConfig{discoveryConfig:discoveryConfig{Agent:deployment.Core.AgentType,ServiceUser:account.Username,MFA:true,Transport:"subsystem"},Home:deployment.Core.Home};return result,nil
+        deployment,e:=readCandidateDeployment(filepath.Join(base,"config.json"));if e!=nil{return result,e};if deployment.Core.InstanceName!=name{return result,errors.New("system instance name mismatch")};_,uid,_,account,e:=deploymentRuntime(deployment,true);if e!=nil{return result,e};if uid==0{return result,errors.New("root control identity refused")};result.production=&deployment;result.account=account;result.home=deployment.Core.Home;result.config=&nativeManagementConfig{discoveryConfig:discoveryConfig{Agent:deployment.Core.AgentType,ServiceUser:account.Username,MFA:true,Transport:"subsystem"},Home:deployment.Core.Home};return result,nil
     }
     var c nativeManagementConfig
     if err=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&c);err==nil{
         result.account,err=user.Lookup(c.ServiceUser);if err!=nil{return result,errors.New("service account unavailable")}
         result.config=&c;result.home=c.Home
     }else if os.IsNotExist(err){
+        if name!="default"{return result,errors.New("named Agent instance is not registered")}
         if os.Geteuid()==0&&os.Getenv("SUDO_USER")!=""{result.account,err=user.Lookup(os.Getenv("SUDO_USER"))}else{result.account,err=user.LookupId(strconv.Itoa(os.Geteuid()))}
         if err!=nil{return result,errors.New("local account unavailable")}
         result.home=os.Getenv("AGENUX_HOME")
@@ -85,14 +87,15 @@ func planNativeAgent(c nativeAgentContext,args,environment []string,euid int,run
             if c.config.PiConfigDir!=""{if !filepath.IsAbs(c.config.PiConfigDir){return plan,errors.New("invalid Pi configuration directory")};values["PI_CODING_AGENT_DIR"]=c.config.PiConfigDir}
         }
         if !filepath.IsAbs(entry){return plan,errors.New("invalid Pi entry")};prefix=[]string{entry}
-    case "opencode","claude-code","codex":
-        command=kind;if kind=="claude-code"{command="claude"}
+    default:
+        def:=adapter.Lookup(kind)
+        if !def.System(){return plan,errors.New("This instance has no supported native Agent configuration interface")}
+        command=kind;if def.TerminalOnly(){command=def.CLI.Command}
         if c.config!=nil&&c.config.AgentExecutable!=""{if !filepath.IsAbs(c.config.AgentExecutable){return plan,errors.New("invalid saved Agent executable")};command=c.config.AgentExecutable}
-    default:return plan,errors.New("This instance has no supported native Agent configuration interface")
     }
     plan.executable,err=nativeExecutable(command,path);if err!=nil{return plan,err}
     if len(args)>0&&args[0]=="--"{args=args[1:]}
-    plan.args=append(prefix,args...);plan.environment=replaceNativeEnvironment(environment,values);plan.directory=c.account.HomeDir
+    plan.args=append(prefix,adapter.Lookup(kind).ConfigurationArgs(args)...);plan.environment=adapter.Lookup(kind).LaunchEnvironment(replaceNativeEnvironment(environment,values));plan.directory=c.account.HomeDir
     if euid==0{
         groups,err:=c.account.GroupIds();if err!=nil{return plan,errors.New("native Agent account groups unavailable")}
         credential:=&syscall.Credential{Uid:uint32(uid),Gid:uint32(gid),Groups:[]uint32{}}
@@ -125,7 +128,7 @@ func nativeAgent(args []string)error{
     if len(args)==1&&(args[0]=="--help"||args[0]=="-h"){fmt.Println("Usage: agenux [--instance NAME] agent [-- AGENT_ARGS...]");return nil}
     name:=os.Getenv("AGENUX_INSTANCE");if name==""{name="default"}
     c,err:=managementContext(hostManagementReader(),name);if err!=nil{return err}
-    if c.production!=nil{plan,e:=productionNativeAgent(*c.production,args);if e!=nil{return e};return executeNativeAgent(plan,os.Stdin,os.Stdout,os.Stderr)}
+    if c.production!=nil{plan,e:=productionNativeAgent(*c.production,args);if e!=nil{return e};defer plan.release();return executeNativeAgent(plan,os.Stdin,os.Stdout,os.Stderr)}
     selectedRuntime:=""
     if c.config==nil||c.config.Agent==""||c.config.Agent=="pi"{
         if c.config!=nil&&c.config.Runtime!=""{selectedRuntime=c.config.Runtime}else if c.config==nil||c.config.PiEntry==""{
@@ -157,5 +160,5 @@ func productionNativeAgent(config candidateDeployment,args []string)(nativeAgent
     uid,e:=strconv.ParseUint(os.Getenv("SUDO_UID"),10,32);if e!=nil||uid==0{return empty,errors.New("Original authenticated administrator identity required")}
     principal:="";for _,allowed:=range config.Allowed{if allowed.UID==uint32(uid){for _,p:=range config.Principals{if p.UID==allowed.UID&&p.Username==allowed.Name{principal=p.ID}}}};if principal==""{return empty,errors.New("No execution profile for invoking administrator")}
     policy,e:=execution.LoadIsolatedPolicy(config.Policy);if e!=nil{return empty,e};_,_,_,profiles,e:=policy.DeploymentProfiles();if e!=nil{return empty,e};if e=verifyProductionPins(config,profiles);e!=nil{return empty,e}
-    for _,profile:=range profiles{if profile.Principal!=principal{continue};n:=profile.Native;prefix:=[]string{};if n.Type=="pi"{prefix=append(prefix,n.PiEntry)};if len(args)>0&&args[0]=="--"{args=args[1:]};return nativeAgentPlan{executable:n.Executable,args:append(prefix,args...),environment:append([]string{},n.Environment...),directory:profile.Home,credential:&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}},nil};return empty,errors.New("Execution profile unavailable")
+    for _,profile:=range profiles{if profile.Principal!=principal{continue};n:=profile.Native;if n.Type!=config.Core.AgentType{return empty,execution.ErrIsolation};exe,prefix,release,e:=policy.ConfigurationRuntime(principal);if e!=nil{return empty,e};if len(args)>0&&args[0]=="--"{args=args[1:]};return nativeAgentPlan{executable:exe,release:release,args:append(prefix,adapter.Lookup(n.Type).ConfigurationArgs(args)...),environment:adapter.Lookup(n.Type).LaunchEnvironment(n.Environment),directory:profile.Home,credential:&syscall.Credential{Uid:profile.UID,Gid:profile.GID,Groups:[]uint32{},NoSetGroups:false}},nil};return empty,errors.New("Execution profile unavailable")
 }

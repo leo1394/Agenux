@@ -25,6 +25,7 @@ func coreCandidate()error{
     listener,err:=net.FileListener(source);source.Close();if err!=nil{return err};defer listener.Close()
     unix,ok:=listener.(*net.UnixListener);if !ok{return core.ErrConfig}
     ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer cancel()
+    config.Core.BuildVersion=version
     server,err:=core.OpenRuntimeCandidate(config);if err!=nil{return err};defer server.Close()
     ready:=os.NewFile(5,"candidate ready");if ready==nil{return core.ErrConfig};_,err=ready.Write([]byte{1});ready.Close();if err!=nil{return err}
     return server.ServeListener(ctx,unix)

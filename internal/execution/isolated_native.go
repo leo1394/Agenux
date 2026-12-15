@@ -16,7 +16,7 @@ func NewIsolatedPiLauncher(native *adapter.Native,socket,runRoot string,executio
         names,err:=catalogNames(catalog);if err!=nil{return nil,err}
         plan,err:=native.Plan(ctx,owner,sid);if err!=nil{return nil,err}
         channel,err:=prepareRunChannel(runRoot,executionUID,names,dispatch);if err!=nil{return nil,err}
-        child,err:=DialIsolated(ctx,socket,BrokerRequest{Version:1,Principal:owner.ID,Session:sid,Plan:plan,Cols:cols,Rows:rows,Run:&RunSpec{Socket:channel.SocketPath(),Token:channel.Token(),Catalog:catalog}})
+        child,err:=DialIsolated(ctx,socket,BrokerRequest{Delegation:nativeRoute(ctx),Version:1,Principal:owner.ID,Session:sid,Plan:plan,Cols:cols,Rows:rows,Run:&RunSpec{Socket:channel.SocketPath(),Token:channel.Token(),Catalog:catalog}})
         if err!=nil{channel.Close();return nil,err}
         rollback:=func(){child.Stop();child.Wait();child.Close();channel.Close()}
         if err=ctx.Err();err!=nil{rollback();return nil,err}

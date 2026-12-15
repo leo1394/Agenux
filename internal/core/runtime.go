@@ -1,10 +1,12 @@
 package core
 
 import (
+    "agenux-cli/internal/adapter"
+    "agenux-cli/internal/execution"
     "agenux-cli/internal/task"
     "context"
     "net"
-    "sync"
+    "agenux-cli/internal/transport/a2x"
 )
 
 // Runtime is a deployment-owned candidate configuration, not an RPC payload.
@@ -17,21 +19,26 @@ type Runtime struct{
     Tasks []task.Profile
 }
 func OpenRuntimeCandidate(config Runtime)(*Server,error){
+    if len(config.Tasks)>0&&!adapter.Lookup(config.Core.AgentType).Tasks{return nil,ErrConfig}
     server,err:=OpenCandidate(config.Core);if err!=nil{return nil,err}
     if err=server.wireExecutionProfiles(config.Profiles,config.BrokerSocket,config.RunRoot);err!=nil{server.Close();return nil,err}
+    for _,contract:=range config.Tasks{
+        if !contract.Native{continue}
+        if server.bindings==nil{
+            server.bindings=&nativeBindings{socket:config.BrokerSocket,root:config.RunRoot,profiles:map[string]execution.IsolatedProfile{},views:map[string]*Server{}}
+        }
+        for id,profile:=range config.Profiles{
+            if profile.TaskExecutor==nil||profile.TaskExecutor.UID==profile.UID||profile.TaskExecutor.UID==0{server.Close();return nil,ErrConfig}
+            worker:=server.bindings.profiles[id]
+            worker.Principal,worker.UID,worker.Native,worker.TaskExecutor=id,profile.UID,profile.Native,profile.TaskExecutor
+            worker.Tasks=append(worker.Tasks,execution.FixedTaskProfile{Name:contract.Name,Protocol:"native"})
+            server.bindings.profiles[id]=worker
+        }
+    }
     if len(config.Tasks)>0{if err=server.wireIsolatedTasks(config.Tasks,config.BrokerSocket);err!=nil{server.Close();return nil,err}}
     return server,nil
 }
 func(s *Server)ServeListener(ctx context.Context,listener *net.UnixListener)error{
     if ctx==nil||listener==nil{return ErrConfig}
-    ctx,cancel:=context.WithCancel(ctx)
-    var peers sync.WaitGroup
-    defer func(){cancel();listener.Close();peers.Wait()}()
-    done:=make(chan struct{});defer close(done)
-    go func(){select{case <-ctx.Done():listener.Close();case <-done:}}()
-    slots:=make(chan struct{},128)
-    for{
-        peer,err:=listener.AcceptUnix();if err!=nil{if ctx.Err()!=nil{return nil};return err}
-        select{case slots<-struct{}{}:peers.Add(1);go func(){defer peers.Done();defer func(){<-slots}();_=s.ServeConnection(ctx,peer)}();default:peer.Close()}
-    }
+    return a2x.Listen(ctx,listener,s.ServeConnection)
 }

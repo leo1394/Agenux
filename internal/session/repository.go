@@ -4,14 +4,12 @@ package session
 import (
     "agenux-cli/internal/identity"
     "agenux-cli/internal/store"
-    "crypto/rand"
     "bytes"
     "io"
     "unicode/utf16"
     "golang.org/x/text/unicode/norm"
     "encoding/json"
     "errors"
-    "fmt"
     "os"
     "strings"
     "unicode"
@@ -39,6 +37,7 @@ type document struct {
     Projects []Project `json:"projects,omitempty"`
 }
 type Repository struct{state *store.Store;instanceID string}
+func(r *Repository)InstanceID()string{return r.instanceID}
 func New(state *store.Store,instanceID string)(*Repository,error){
     if state==nil||!identity.ValidPrincipalID(instanceID){return nil,ErrState}
     r:=&Repository{state:state,instanceID:instanceID}
@@ -68,8 +67,8 @@ func validName(name string)bool{
 }
 func owner(p identity.Principal)bool{return identity.ValidPrincipalID(p.ID)&&p.Username!=""}
 func (r *Repository) List(p identity.Principal)([]Record,error){
-    if !owner(p){return nil,ErrNotFound};rows:=[]Record{}
-    err:=r.state.Update(func(tx *store.Tx)error{d,err:=r.load(tx);if err!=nil{return err};for _,row:=range d.Sessions{if row.PrincipalID==p.ID&&!row.Deleted{rows=append(rows,row)}};return nil});return rows,err
+    m:=r.manager(p);if !m.Allows(p.ID,identity.ReadSession){return nil,ErrNotFound};rows:=[]Record{}
+    err:=r.state.Update(func(tx *store.Tx)error{d,err:=r.load(tx);if err!=nil{return err};for _,row:=range d.Sessions{if !row.Deleted&&m.Resolve(row.PrincipalID,row.ID,identity.ReadSession){rows=append(rows,row)}};return nil});return rows,err
 }
 func (r *Repository) Open(p identity.Principal)(string,error){return r.OpenProject(p,"")}
 func (r *Repository) OpenProject(p identity.Principal,name string)(string,error){return r.openPrepared(p,name,nil)}
@@ -80,9 +79,8 @@ func (r *Repository) OpenPrepared(p identity.Principal,prepare func(*store.Tx,st
 }
 func (r *Repository) openPrepared(p identity.Principal,name string,prepare func(*store.Tx,string)error)(string,error){
     if !owner(p){return "",ErrNotFound}
-    var bytes [16]byte;if _,err:=rand.Read(bytes[:]);err!=nil{return "",ErrState};bytes[6]=bytes[6]&15|64;bytes[8]=bytes[8]&63|128
-    id:=fmt.Sprintf("%x-%x-%x-%x-%x",bytes[:4],bytes[4:6],bytes[6:8],bytes[8:10],bytes[10:])
-    err:=r.state.Update(func(tx *store.Tx)error{d,err:=r.load(tx);if err!=nil{return err};if len(d.Sessions)>=1000{return ErrLimit};projectID:="";if name!=""{project,e:=findProject(d,p,name);if e!=nil{return e};if project.Archived{return ErrArchived};if project.Pending{return ErrProjectPending};projectID=project.ID};if prepare!=nil{if err=prepare(tx,id);err!=nil{return err}};d.Sessions=append(d.Sessions,Record{ID:id,PrincipalID:p.ID,Name:id,ProjectID:projectID});return save(tx,d)});return id,err
+    id,err:=r.manager(p).NewID();if err!=nil{return "",ErrState}
+    err=r.state.Update(func(tx *store.Tx)error{d,err:=r.load(tx);if err!=nil{return err};if len(d.Sessions)>=1000{return ErrLimit};projectID:="";if name!=""{project,e:=findProject(d,p,name);if e!=nil{return e};if project.Archived{return ErrArchived};if project.Pending{return ErrProjectPending};projectID=project.ID};if prepare!=nil{if err=prepare(tx,id);err!=nil{return err}};d.Sessions=append(d.Sessions,Record{ID:id,PrincipalID:p.ID,Name:id,ProjectID:projectID});return save(tx,d)});return id,err
 }
 func (r *Repository) Find(p identity.Principal,id string)(Record,error){
     rows,err:=r.List(p);if err!=nil{return Record{},err};for _,row:=range rows{if row.ID==id{return row,nil}};return Record{},ErrNotFound
@@ -98,7 +96,7 @@ func (r *Repository) change(p identity.Principal,id string,name *string)error{
     if !owner(p){return ErrNotFound}
     return r.state.Update(func(tx *store.Tx)error{
         d,err:=r.load(tx);if err!=nil{return err}
-        for i,row:=range d.Sessions{if row.ID==id&&row.PrincipalID==p.ID&&!row.Deleted{
+        for i,row:=range d.Sessions{if row.ID==id&&!row.Deleted&&r.manager(p).Resolve(row.PrincipalID,id,identity.NativeAccess){
             if name==nil{d.Sessions[i].Deleted=true}else{if !validName(*name){return ErrInvalidName};d.Sessions[i].Name=*name};return save(tx,d)
         }}
         return ErrNotFound
@@ -113,7 +111,7 @@ func (r *Repository) Archive(p identity.Principal,id string,archived bool)error{
     if !owner(p){return ErrNotFound}
     return r.state.Update(func(tx *store.Tx)error{
         d,err:=r.load(tx);if err!=nil{return err}
-        for i,row:=range d.Sessions{if row.ID==id&&row.PrincipalID==p.ID&&!row.Deleted{d.Sessions[i].Archived=archived;return save(tx,d)}}
+        for i,row:=range d.Sessions{if row.ID==id&&!row.Deleted&&r.manager(p).Resolve(row.PrincipalID,id,identity.NativeAccess){d.Sessions[i].Archived=archived;return save(tx,d)}}
         return ErrNotFound
     })
 }

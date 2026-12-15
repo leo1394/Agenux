@@ -1,0 +1,103 @@
+flowchart TD
+    JANUS["Janus Confidential CLI<br/>按连接共享工具 · 本机执行"]
+    APP["Application<br/>Agenux Host SDK · 选择与审批工具"]
+    GATEWAY["HTTPS Gateway"]
+
+    subgraph AGENUX["Agenux"]
+        direction TB
+        subgraph CORE["Agenux Core"]
+            direction LR
+            subgraph TRANSPORT["传输层"]
+                direction TB
+                SSH["OpenSSH / A2X<br/>实例发现 · 连接管理"]
+                HTTPS["HTTPS / OAuth / DPoP<br/>能力发现 · 验签 · 消息 · 附件 · SSE"]
+            end
+            POLICY["身份与生命周期管理<br/>MFA · 统一授权 · 实例绑定 · 会话管理 · 独占控制 · 任务调度"]
+            subgraph INPUTS[" "]
+                direction TB
+                MEDIA["多媒体处理<br/>格式校验 · PDF 提取 · OCR · 语音转写"]
+                TOOLS["Shared MCP · 工具调用协调<br/>目录校验 · 请求路由 · 结果关联"]
+            end
+            subgraph ADAPTATION[" "]
+                direction TB
+                REGISTRY["适配器注册表<br/>可信注册 · 能力声明<br/>适配器选择"]
+                DRIVER["统一适配接口<br/>原生启动 · 会话恢复 · 配置<br/>运行时差异 · 协议转换"]
+            end
+            subgraph EXECUTION[" "]
+                direction TB
+                RUNTIME["共享运行时管理<br/>安装 · 版本检测与锁定<br/>自动升级 · 回滚"]
+                BROKER["执行代理<br/>系统账号 · 进程 · 工作目录<br/>凭据与执行权限隔离"]
+            end
+        end
+
+        CORE --> PERSONAL["个人执行环境<br/>SSH 身份 · 个人工作区"]
+        CORE --> DELEGATE["委派执行环境<br/>独立账号 · 原生会话与后台任务"]
+        CORE --> CONSUMER["应用隔离环境<br/>多媒体输入 · 独立会话历史"]
+        subgraph STORAGE["持久化存储<br/>按身份与授权范围隔离"]
+            direction TB
+            HISTORY["会话与历史记录"]
+            TASKS["任务上下文、事件与产物"]
+            ATTACHMENTS["私有附件"]
+            HISTORY ~~~ TASKS ~~~ ATTACHMENTS
+        end
+        CORE --> STORAGE
+
+        subgraph ADAPTER["托管的 Agent CLI"]
+            direction TB
+            PI["Pi"] ~~~ AGY["Antigravity"]
+            OC["OpenCode"] ~~~ GROK["Grok Build"]
+            CODEX["Codex CLI"] ~~~ KIMI["Kimi Code"]
+            CLAUDE["Claude Code"] ~~~ CODEBUDDY["CodeBuddy"]
+            DSH["DeepSeek Harness"] ~~~ ZCODE["ZCode"]
+        end
+        PERSONAL --> ADAPTER
+        DELEGATE --> ADAPTER
+        CONSUMER --> ADAPTER
+    end
+
+    subgraph AUTHZONE["Agenux Console"]
+        direction LR
+        AUTH["OAuth 授权服务<br/>登录 · 匿名授权"]
+        APPTOOLS["应用工具授权<br/>权限范围 · 扩展工具允许清单"]
+        subgraph CONTROL[" "]
+            direction TB
+            TOKEN["令牌管理<br/>签发 · 刷新<br/>撤销"]
+            AUDIT["审计与封禁<br/>设备 · 用户<br/>授权记录"]
+        end
+        REDIS[("授权状态与 DPoP 防重放<br/>Redis")]
+    end
+
+    JANUS <-->|OpenSSH / A2X| CORE
+    APP <-->|AI Service URL| GATEWAY
+    GATEWAY <-->|"会话 · 能力发现 · 工具调用"| CORE
+    GATEWAY <-->|"OAuth 授权"| AUTHZONE
+    CORE <-->|资源授权| AUTHZONE
+
+    style GATEWAY fill:#e0f7f5,stroke:#127d80,color:#115e63
+    style AGENUX fill:#e2e5e9,stroke:#b8bfc8,color:#344054
+    style CORE fill:#f5f9ff,stroke:#397de4
+    style AUTHZONE fill:#fffaf3,stroke:#f28a2a
+    style ADAPTATION fill:transparent,stroke:transparent
+    style EXECUTION fill:transparent,stroke:transparent
+    style CONTROL fill:transparent,stroke:transparent
+    style TRANSPORT fill:#e0f1ff,stroke:#98c9ec,color:#174e80
+    style SSH fill:#f3f9ff,stroke:#9bc6ef,color:#174e80
+    style HTTPS fill:#eefcf9,stroke:#90d8cf,color:#116459
+    style POLICY fill:#ebe8ff,stroke:#c0b7ed,color:#493b8e
+    style REGISTRY fill:#dff5ed,stroke:#95d2bc,color:#126348
+    style DRIVER fill:#dcf4f7,stroke:#91d0da,color:#145a6d
+    style RUNTIME fill:#fff1d9,stroke:#ebc886,color:#864d09
+    style BROKER fill:#fce7ed,stroke:#e6afc2,color:#873453
+    style AUTH fill:#ffefcf,stroke:#e9c37b,color:#864d09
+    style TOKEN fill:#dcf5ed,stroke:#95d2bc,color:#126348
+    style AUDIT fill:#fce5e7,stroke:#e9abb3,color:#8d3344
+    style REDIS fill:#e8ebff,stroke:#b4bfed,color:#3c4f93
+    style ADAPTER fill:#e8f7ed,stroke:#30a960
+    style INPUTS fill:transparent,stroke:transparent
+    style TOOLS fill:#e0f7f5,stroke:#72c4bf,color:#10665e
+    style APPTOOLS fill:#e0f7f5,stroke:#72c4bf,color:#10665e
+    style MEDIA fill:#ffecec,stroke:#edb3ad,color:#9b423c
+    style STORAGE fill:#fafbff,stroke:#93a8c2,color:#263e5b
+    style HISTORY fill:#e4f1ff,stroke:#add1fa,color:#175da6
+    style TASKS fill:#f1eaff,stroke:#cdb9f3,color:#6743a2
+    style ATTACHMENTS fill:#ddf7ef,stroke:#95d9c6,color:#0c715e

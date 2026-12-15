@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/platform"
     "agenux-cli/internal/adapter"
     "bytes"
     "context"
@@ -21,7 +22,7 @@ type HistoryImportRequest struct{SourceID string;Digest string;Import bool}
 type importWorker struct{Source adapter.HistorySource;Profile adapter.Profile;Directory string;Data []byte}
 type importReply struct{NativeID string `json:"nativeId,omitempty"`;Error string `json:"error,omitempty"`}
 func readImportSource(source adapter.HistorySource)([]byte,error){
-    if adapter.ValidateHistorySource(source)!=nil{return nil,adapter.ErrHistoryConfig};if source.State!="snapshot"{return nil,adapter.ErrHistoryBusy};path:=filepath.Join(source.Root,source.File);if rootPath(path,false)!=nil{return nil,adapter.ErrHistorySource}
+    if adapter.ValidateHistorySource(source)!=nil{return nil,adapter.ErrHistoryConfig};if source.State!="snapshot"{return nil,adapter.ErrHistoryBusy};path:=filepath.Join(source.Root,source.File);if platform.RootPath(path,false)!=nil{return nil,adapter.ErrHistorySource}
     fd,e:=syscall.Open(path,syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0);if e!=nil{return nil,adapter.ErrHistorySource};file:=os.NewFile(uintptr(fd),"registered snapshot");defer file.Close();before,e:=file.Stat();if e!=nil||!before.Mode().IsRegular()||before.Size()>8388608||before.Sys().(*syscall.Stat_t).Nlink!=1{return nil,adapter.ErrHistorySource};data,e:=io.ReadAll(io.LimitReader(file,8388609));after,statErr:=file.Stat();if e!=nil||statErr!=nil||before.Size()!=after.Size()||!before.ModTime().Equal(after.ModTime())||int64(len(data))!=before.Size(){return nil,adapter.ErrHistoryBusy};if e=adapter.ValidateSnapshot(source,data);e!=nil{return nil,e};return data,nil
 }
 func privateImportFile(path string,limit int64)([]byte,error){
@@ -35,19 +36,22 @@ func RunHistoryImportWorker(input io.Reader,output io.Writer)error{
 func importNativeSnapshot(spec importWorker)(string,error){
     directory:=spec.Directory;marker:=filepath.Join(directory,".agenux-import-source.json");expected,_:=json.Marshal(map[string]string{"sourceKey":adapter.HistorySourceKey(spec.Source),"sourceDigest":spec.Source.SHA256});saved,e:=privateImportFile(marker,4096)
     if os.IsNotExist(e){entries,e:=os.ReadDir(directory);if e!=nil||len(entries)!=0{return "",adapter.ErrImportConflict};if e=writeImportExclusive(marker,expected);e!=nil{return "",adapter.ErrImportConflict}}else if e!=nil||!bytes.Equal(saved,expected){return "",adapter.ErrImportConflict}
-    payload,native,e:=adapter.CloneHistory(spec.Source.Type,spec.Data,adapter.HistorySourceKey(spec.Source),adapter.HistorySessionID(spec.Source),directory);if e!=nil{return "",e};name:="pi.jsonl";if spec.Source.Type=="opencode"{name="opencode-export.json"};path:=filepath.Join(directory,name)
-    existing,e:=privateImportFile(path,10000000);if os.IsNotExist(e){if e=writeImportExclusive(path,payload);e!=nil{return "",adapter.ErrImportConflict}}else if e!=nil{return "",adapter.ErrImportConflict}else if spec.Source.Type=="pi"{if !bytes.Equal(existing,payload){return "",adapter.ErrImportConflict}}else{
-        var a,b map[string]json.RawMessage;if json.Unmarshal(existing,&a)!=nil||json.Unmarshal(payload,&b)!=nil{return "",adapter.ErrImportConflict};var x,y any;if json.Unmarshal(a["messages"],&x)!=nil||json.Unmarshal(b["messages"],&y)!=nil||!reflect.DeepEqual(x,y){return "",adapter.ErrImportConflict};var info struct{ID,Directory string};if json.Unmarshal(a["info"],&info)!=nil||info.ID!=native||info.Directory!=directory{return "",adapter.ErrImportConflict};payload=existing
-    }
-    if spec.Source.Type=="pi"{return native,nil}
+    payload,native,e:=adapter.CloneHistory(spec.Source.Type,spec.Data,adapter.HistorySourceKey(spec.Source),adapter.HistorySessionID(spec.Source),directory);if e!=nil{return "",e};def:=adapter.Lookup(spec.Source.Type)
+    name,err:=def.ImportFilename();if err!=nil{return "",err}
+    path:=filepath.Join(directory,name)
+    existing,e:=privateImportFile(path,10000000)
+    if os.IsNotExist(e){
+        if e=writeImportExclusive(path,payload);e!=nil{return "",adapter.ErrImportConflict}
+    }else if e!=nil||!def.SameImport(existing,payload,native,directory){return "",adapter.ErrImportConflict}else{payload=existing}
     run:=func(args ...string)([]byte,error){ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();captured:=&taskOutput{limit:10000000,cancel:cancel};command:=exec.CommandContext(ctx,spec.Profile.Executable,args...);command.Dir=directory;command.Env=append([]string{},spec.Profile.Environment...);command.WaitDelay=time.Second;command.Stdout=taskWriter{captured,true};command.Stderr=taskWriter{captured,false};if command.Run()!=nil||captured.overflow{return nil,adapter.ErrImportFailed};return captured.stdout.Bytes(),nil}
-    if _,e=run("import",path);e!=nil{return "",e};exported,e:=run("export",native);if e!=nil{return "",e};var actual,expectedExport struct{Info struct{ID,Directory string};Messages any};if json.Unmarshal(exported,&actual)!=nil||json.Unmarshal(payload,&expectedExport)!=nil||actual.Info!=expectedExport.Info||!reflect.DeepEqual(actual.Messages,expectedExport.Messages){return "",adapter.ErrImportFailed};return native,nil
+    if err=def.FinishImport(path,native,payload,run);err!=nil{return "",err}
+    return native,nil
 }
 func(p *IsolatedPolicy)historyImport(ctx context.Context,request BrokerRequest)(importReply,error){
     empty:=importReply{};profile,ok:=p.profiles[request.Principal];if !ok||request.HistoryImport==nil||request.Extension!=nil||request.External!=nil||request.Task!=nil||request.Run!=nil||request.Before!=nil||request.ProjectID!=""||request.Rows!=0||request.Cols!=0||!reflect.DeepEqual(request.Plan,adapter.Plan{}){return empty,ErrIsolation}
-    var source adapter.HistorySource;found:=false;for _,s:=range profile.History{if s.ID==request.HistoryImport.SourceID&&s.Principal==request.Principal{source=s;found=true;break}};if !found{return empty,adapter.ErrHistorySource};if source.SHA256!=request.HistoryImport.Digest{return empty,adapter.ErrHistoryBusy};data,e:=readImportSource(source);if e!=nil{return empty,e};if !request.HistoryImport.Import{if request.Session!=""{return empty,ErrIsolation};return empty,nil};sid:=adapter.HistorySessionID(source);if sid!=request.Session||rootPath(profile.Native.Executable,false)!=nil||prepareExecutionDirectory(profile,request.Principal,sid)!=nil{return empty,ErrIsolation}
-    if profile.Native.Type=="opencode"{entry,release,e:=p.acquireRuntime(profile.Native,"");if e!=nil{return empty,e};defer release();profile.Native.Executable=entry}
-    worker,e:=os.Executable();if e!=nil||rootPath(worker,false)!=nil{return empty,ErrIsolation};directory:=adapter.HistoryDirectory(profile.Native,request.Principal,sid);raw,_:=json.Marshal(importWorker{source,profile.Native,directory,data});ctx,cancel:=context.WithTimeout(ctx,70*time.Second);defer cancel();captured:=&taskOutput{limit:4096,cancel:cancel}
+    var source adapter.HistorySource;found:=false;for _,s:=range profile.History{if s.ID==request.HistoryImport.SourceID&&s.Principal==request.Principal{source=s;found=true;break}};if !found{return empty,adapter.ErrHistorySource};if source.SHA256!=request.HistoryImport.Digest{return empty,adapter.ErrHistoryBusy};data,e:=readImportSource(source);if e!=nil{return empty,e};if !request.HistoryImport.Import{if request.Session!=""{return empty,ErrIsolation};return empty,nil};sid:=adapter.HistorySessionID(source);if sid!=request.Session||platform.RootPath(profile.Native.Executable,false)!=nil||prepareExecutionDirectory(profile,request.Principal,sid)!=nil{return empty,ErrIsolation}
+    if adapter.Lookup(profile.Native.Type).Protocol()==adapter.SessionAPI{entry,release,e:=p.acquireRuntime(profile.Native,"");if e!=nil{return empty,e};defer release();profile.Native.Executable=entry}
+    worker,e:=os.Executable();if e!=nil||platform.RootPath(worker,false)!=nil{return empty,ErrIsolation};directory:=adapter.HistoryDirectory(profile.Native,request.Principal,sid);raw,_:=json.Marshal(importWorker{source,profile.Native,directory,data});ctx,cancel:=context.WithTimeout(ctx,70*time.Second);defer cancel();captured:=&taskOutput{limit:4096,cancel:cancel}
     command:=exec.CommandContext(ctx,worker,"--history-import");command.Dir=directory;command.Env=append([]string{},profile.Native.Environment...);command.Stdin=bytes.NewReader(raw);command.WaitDelay=time.Second;command.SysProcAttr=&syscall.SysProcAttr{Credential:profile.credential()};command.Stdout=taskWriter{captured,true};command.Stderr=taskWriter{captured,false};if command.Run()!=nil||captured.overflow{return empty,adapter.ErrImportFailed};var reply importReply;if json.Unmarshal(captured.stdout.Bytes(),&reply)!=nil{return empty,adapter.ErrImportFailed};return reply,nil
 }
 func serveHistoryImport(conn *net.UnixConn,policy *IsolatedPolicy,request BrokerRequest)error{
@@ -55,7 +59,7 @@ func serveHistoryImport(conn *net.UnixConn,policy *IsolatedPolicy,request Broker
 }
 func ImportIsolatedHistory(socket string)adapter.ImportOperation{return func(ctx context.Context,source adapter.HistorySource,publish bool)(string,error){
     conn,err:=connectBroker(ctx,socket);if err!=nil{return "",err};defer conn.Close();conn.SetDeadline(time.Now().Add(80*time.Second));done:=make(chan struct{});defer close(done);go func(){select{case <-ctx.Done():conn.Close();case <-done:}}();sid:="";if publish{sid=adapter.HistorySessionID(source)}
-    if writeTaskFrame(conn,BrokerRequest{Version:1,Operation:"history-import",Principal:source.Principal,Session:sid,HistoryImport:&HistoryImportRequest{source.ID,source.SHA256,publish}})!=nil{return "",adapter.ErrImportFailed};var size uint32;if binary.Read(conn,binary.BigEndian,&size)!=nil||size==0||size>4096{return "",adapter.ErrImportFailed};raw:=make([]byte,size);if _,err=io.ReadFull(conn,raw);err!=nil{return "",adapter.ErrImportFailed};var reply importReply;if json.Unmarshal(raw,&reply)!=nil{return "",adapter.ErrImportFailed};if reply.Error!=""{return "",adapter.ImportError(importCode(reply.Error))};return reply.NativeID,nil
+    if writeTaskFrame(conn,BrokerRequest{Delegation:nativeRoute(ctx),Version:1,Operation:"history-import",Principal:source.Principal,Session:sid,HistoryImport:&HistoryImportRequest{source.ID,source.SHA256,publish}})!=nil{return "",adapter.ErrImportFailed};var size uint32;if binary.Read(conn,binary.BigEndian,&size)!=nil||size==0||size>4096{return "",adapter.ErrImportFailed};raw:=make([]byte,size);if _,err=io.ReadFull(conn,raw);err!=nil{return "",adapter.ErrImportFailed};var reply importReply;if json.Unmarshal(raw,&reply)!=nil{return "",adapter.ErrImportFailed};if reply.Error!=""{return "",adapter.ImportError(importCode(reply.Error))};return reply.NativeID,nil
 }}
 type importCode string
 func(e importCode)Error()string{return string(e)}

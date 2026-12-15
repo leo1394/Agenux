@@ -3,6 +3,7 @@
 package task
 
 import (
+    "agenux-cli/internal/attachment"
     "agenux-cli/internal/identity"
     "agenux-cli/internal/store"
     "bytes"
@@ -30,14 +31,14 @@ var ErrLimit=errors.New("Task ledger limit reached")
 var ErrState=errors.New("Invalid candidate task state")
 var actorID=regexp.MustCompile(`^[-\w.]{1,100}$`)
 var profileID=regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-type Grant struct{ID,Principal,Actor,Profile,SecretHash string;Expires int64;Slots int;Revoked bool}
+type Grant struct{Native bool `json:"native,omitempty"`;ID,Principal,Actor,Profile,SecretHash string;Expires int64;Slots int;Revoked bool}
 type Issued struct{GrantID,Credential,ActorID,PrincipalID,InstanceID,Profile string;ExpiresAt int64;MaxConcurrent int}
 type Event struct{Seq uint64;AttemptID,State,Reason string;At int64;Usage json.RawMessage}
 type Failure struct{Code,AttemptID,SideEffect,OperatorAction string;Retryable bool;RetryAfter *int}
-type Task struct{ID,GrantID,Principal,Profile,Key,Text,State,AttemptID,Artifact string;Created int64;Failure *Failure;Dispatch *Dispatch;ContextID string;Messages []Message;SubmissionHash string;ResultParts json.RawMessage;ReplyMode string;Usage json.RawMessage;Model string;Events []Event;StatusEvents []Event `json:",omitempty"`}
+type Task struct{NativeSession string `json:"nativeSession,omitempty"`;NativeRun string `json:"nativeRun,omitempty"`;ID,GrantID,Principal,Profile,Key,Text,State,AttemptID,Artifact string;Created int64;Failure *Failure;Dispatch *Dispatch;ContextID string;Messages []Message;SubmissionHash string;ResultParts json.RawMessage;ReplyMode string;Usage json.RawMessage;Model string;Events []Event;StatusEvents []Event `json:",omitempty"`}
 type document struct{Version int;InstanceID string;NextSeq uint64;Grants []Grant;Tasks []Task;Push []PushRecord}
-type Ledger struct{state *store.Store;instance string;profiles map[string]bool;requireInput map[string]bool;media map[string]map[string]bool;endpoints map[string]string;deliverMu sync.Mutex;now func()time.Time}
-type Profile struct{Name string;RequireInput bool;InputMedia []string}
+type Ledger struct{BuildVersion string;state *store.Store;instance string;profiles map[string]bool;native map[string]bool;requireInput map[string]bool;media map[string]map[string]bool;endpoints map[string]string;deliverMu sync.Mutex;now func()time.Time}
+type Profile struct{Name string;Native bool;RequireInput bool;InputMedia []string}
 func New(state *store.Store,instance string,profiles []string)(*Ledger,error){
     fixed:=make([]Profile,len(profiles));for i,name:=range profiles{fixed[i]=Profile{Name:name}};return NewWithProfiles(state,instance,fixed)
 }
@@ -45,8 +46,8 @@ func New(state *store.Store,instance string,profiles []string)(*Ledger,error){
 func NewWithProfiles(state *store.Store,instance string,profiles []Profile)(*Ledger,error){return NewConfigured(state,instance,profiles,nil)}
 func NewConfigured(state *store.Store,instance string,profiles []Profile,endpoints map[string]string)(*Ledger,error){
     if state==nil||!identity.ValidPrincipalID(instance)||len(profiles)==0||len(profiles)>64{return nil,ErrState}
-    l:=&Ledger{state:state,instance:instance,profiles:map[string]bool{},requireInput:map[string]bool{},media:map[string]map[string]bool{},now:time.Now}
-    for _,profile:=range profiles{name:=profile.Name;if !profileID.MatchString(name)||l.profiles[name]{return nil,ErrState};l.profiles[name]=true;l.requireInput[name]=profile.RequireInput;l.media[name]=map[string]bool{};for _,kind:=range profile.InputMedia{if kind!="image/png"&&kind!="application/pdf"||l.media[name][kind]{return nil,ErrState};l.media[name][kind]=true}}
+    l:=&Ledger{BuildVersion:"dev",state:state,instance:instance,profiles:map[string]bool{},native:map[string]bool{},requireInput:map[string]bool{},media:map[string]map[string]bool{},now:time.Now}
+    for _,profile:=range profiles{name:=profile.Name;if !profileID.MatchString(name)||l.profiles[name]{return nil,ErrState};if profile.Native&&(profile.RequireInput||len(profile.InputMedia)>0){return nil,ErrState};l.native[name]=profile.Native;l.profiles[name]=true;l.requireInput[name]=profile.RequireInput;l.media[name]=map[string]bool{};for _,kind:=range profile.InputMedia{if !attachment.TaskMedia(kind)||l.media[name][kind]{return nil,ErrState};l.media[name][kind]=true}}
     l.endpoints=map[string]string{};if len(endpoints)>64{return nil,ErrState};for url,key:=range endpoints{if !validPushURL(url)||len(key)<32||len(key)>4096{return nil,ErrState};l.endpoints[url]=key}
     err:=state.Update(func(tx *store.Tx)error{_,err:=l.load(tx);return err});return l,err
 }
@@ -62,7 +63,7 @@ func (l *Ledger) decode(data []byte)(document,error){
     grants:=map[string]Grant{};ids:=map[string]bool{};sequences:=map[uint64]bool{};keys:=map[string]bool{};statusSequences:=map[uint64]bool{}
     for _,g:=range d.Grants{hash,err:=hex.DecodeString(g.SecretHash);if !identity.ValidPrincipalID(g.ID)||!identity.ValidPrincipalID(g.Principal)||!actorID.MatchString(g.Actor)||!l.profiles[g.Profile]||err!=nil||len(hash)!=32||g.Slots<1||g.Slots>8||g.Expires<=0||grants[g.ID].ID!=""{return d,ErrState};grants[g.ID]=g}
     for _,t:=range d.Tasks{
-        g:=grants[t.GrantID];if !identity.ValidPrincipalID(t.ID)||ids[t.ID]||g.ID==""||g.Principal!=t.Principal||g.Profile!=t.Profile||utf16Length(t.Text)>65536||len(t.Events)==0||len(t.Events)>128{return d,ErrState};ids[t.ID]=true
+        g:=grants[t.GrantID];if !identity.ValidPrincipalID(t.ID)||ids[t.ID]||g.ID==""||!l.validBinding(g,t)||g.Principal!=t.Principal||g.Profile!=t.Profile||utf16Length(t.Text)>65536||len(t.Events)==0||len(t.Events)>128{return d,ErrState};ids[t.ID]=true
         for _,message:=range t.Messages{raw,_:=json.Marshal(message);if _,_,_,err:=parseMessage(raw,l.media[t.Profile]);err!=nil{return d,ErrState}}
         key:=t.GrantID+":"+t.Key;if keys[key]||!validTask(t){return d,ErrState};keys[key]=true
         switch t.State{case "queued","working","completed","failed","canceled","auth","input":default:return d,ErrState}
@@ -86,14 +87,20 @@ func (l *Ledger) Create(p identity.Principal,actor,profile string,ttl,slots int)
     if !validOwner(p)||!actorID.MatchString(actor)||!l.profiles[profile]||ttl<1||ttl>86400||slots<1||slots>8{return Issued{},ErrRequest}
     id,err:=uuid();if err!=nil{return Issued{},err};var random [32]byte;if _,err=rand.Read(random[:]);err!=nil{return Issued{},err}
     credential:=base64.RawURLEncoding.EncodeToString(random[:]);expires:=l.now().UnixMilli()+int64(ttl)*1000
-    g:=Grant{ID:id,Principal:p.ID,Actor:actor,Profile:profile,SecretHash:digest(credential),Expires:expires,Slots:slots}
+    g:=Grant{Native:l.native[profile],ID:id,Principal:p.ID,Actor:actor,Profile:profile,SecretHash:digest(credential),Expires:expires,Slots:slots}
     err=l.change(func(d *document)error{if len(d.Grants)>=128{return ErrLimit};d.Grants=append(d.Grants,g);return nil})
     if err!=nil{return Issued{},err};return Issued{id,credential,actor,p.ID,l.instance,profile,expires,slots},nil
 }
 func (l *Ledger) authorize(d *document,p identity.Principal,id,credential string)(Grant,error){
     if !validOwner(p)||len(credential)>128{return Grant{},ErrDenied}
     hash:=digest(credential)
-    for _,g:=range d.Grants{if g.ID==id&&g.Principal==p.ID&&!g.Revoked&&g.Expires>l.now().UnixMilli()&&subtle.ConstantTimeCompare([]byte(hash),[]byte(g.SecretHash))==1{return g,nil}}
+    for _,g:=range d.Grants{
+        if g.ID!=id||g.Native!=l.native[g.Profile]||g.Revoked||subtle.ConstantTimeCompare([]byte(hash),[]byte(g.SecretHash))!=1{continue}
+        subject:=identity.DelegatedSubject(l.instance,p,id,time.UnixMilli(g.Expires))
+        target:=identity.Resource{Realm:identity.Delegated,Instance:l.instance,Owner:g.Principal,Grant:g.ID}
+        policy:=identity.Policy{Realm:identity.Delegated,Instance:l.instance,Tasks:l.profiles[g.Profile]}
+        if policy.Authorize(subject,target,identity.ExecuteGrant,l.now())==nil{return g,nil}
+    }
     return Grant{},ErrDenied
 }
 func (l *Ledger) event(d *document,t *Task,state,reason string)error{
@@ -119,7 +126,7 @@ func (l *Ledger) SubmitWithDispatch(p identity.Principal,gid,credential,profile,
     if key==""||utf16Length(key)>200||!utf8.ValidString(key)||strings.TrimSpace(text)==""||utf16Length(text)>65536||!utf8.ValidString(text){return Task{},ErrRequest}
     var result Task
     err=l.change(func(d *document)error{
-        g,err:=l.authorize(d,p,gid,credential);if err!=nil{return err};if profile!=g.Profile{return ErrRequest}
+        g,err:=l.authorize(d,p,gid,credential);if err!=nil{return err};if g.Native||profile!=g.Profile{return ErrRequest}
         for _,t:=range d.Tasks{if t.GrantID==gid&&t.Key==key{if t.SubmissionHash!=digest(text)||dispatch!=nil&&!sameDispatch(t.Dispatch,dispatch){return ErrConflict};result=t;return nil}}
         if len(d.Tasks)>=512{return ErrLimit};id,err:=uuid();if err!=nil{return err};result=Task{ID:id,GrantID:gid,Principal:p.ID,Profile:profile,Key:key,Text:text,SubmissionHash:digest(text),Dispatch:dispatch,Created:l.now().UnixMilli(),Events:[]Event{}}
         if err=l.event(d,&result,"queued","");err!=nil{return err};d.Tasks=append(d.Tasks,result);return nil

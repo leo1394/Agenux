@@ -19,11 +19,14 @@ func taskContext(t Task)string{if t.ContextID!=""{return t.ContextID};return t.I
 func a2aArtifact(t Task)map[string]any{
     var parts any=[]any{map[string]string{"text":t.Artifact,"mediaType":"text/plain"}};hash:=digest(t.Artifact)
     if len(t.ResultParts)>0&&string(t.ResultParts)!="null"{parts=t.ResultParts;hash=digest(string(t.ResultParts))}
-    return map[string]any{"artifactId":t.ID+"-result","name":"report.txt","parts":parts,"metadata":map[string]string{"sha256":hash}}
+    metadata:=map[string]string{"sha256":hash}
+    if t.NativeRun!=""{metadata["a2x.resultSource"]="controller"}
+    return map[string]any{"artifactId":t.ID+"-result","name":"report.txt","parts":parts,"metadata":metadata}
 }
 func (l *Ledger) wireTask(d document,t Task,p map[string]json.RawMessage)(map[string]any,error){
     include,err:=a2aBool(p,"includeArtifacts",true);if err!=nil{return nil,err};historyLength,err:=a2aInteger(p,"historyLength",100,0,100000);if err!=nil{return nil,err}
     metadata:=map[string]any{"usage":t.Usage,"model":nil};if t.Model!=""{metadata["model"]=t.Model};if t.Dispatch!=nil{metadata["a2x.dispatchContext"]=t.Dispatch};if t.Failure!=nil{metadata["a2x.failure"]=l.view(d,t)["failure"]}
+    if t.NativeRun!=""{metadata["a2x.resultSource"]="controller";metadata["a2x.runId"]=t.NativeRun}
     last:=statusEvents(t)[len(statusEvents(t))-1];status:=map[string]any{"state":"TASK_STATE_"+wireStates[t.State],"timestamp":wireTime(last.At)}
     if t.State=="completed"&&t.ReplyMode=="message"{metadata["a2x.replyMode"]="message";status["message"]=map[string]any{"messageId":t.ID+"-answer","contextId":taskContext(t),"role":"ROLE_AGENT","parts":a2aArtifact(t)["parts"]}}
     if t.State=="auth"{status["message"]=map[string]any{"messageId":t.ID+"-error","role":"ROLE_AGENT","parts":[]any{map[string]string{"text":"Provider login required on execution host"}}}}
@@ -54,7 +57,7 @@ func (l *Ledger) A2A(ctx context.Context,p identity.Principal,gid,credential,met
     var result any
     err:=l.state.Update(func(tx *store.Tx)error{
         d,err:=l.load(tx);if err!=nil{return err};g,err:=l.authorize(&d,p,gid,credential);if err!=nil{return err}
-        if method=="agent.card"||method=="GetExtendedAgentCard"{modes:=[]string{"text/plain","application/json"};for _,kind:=range []string{"image/png","application/pdf"}{if l.media[g.Profile][kind]{modes=append(modes,kind)}};result=map[string]any{"name":"Agenux-cli","description":"Delegated "+g.Profile+" tasks","version":"0.1.2","supportedInterfaces":[]any{map[string]string{"url":"a2x://"+l.instance,"protocolBinding":"A2X","protocolVersion":"1.0"}},"capabilities":map[string]bool{"streaming":true,"pushNotifications":len(l.endpoints)>0,"extendedAgentCard":true},"defaultInputModes":modes,"defaultOutputModes":[]string{"text/plain"},"skills":[]any{map[string]any{"id":g.Profile,"name":g.Profile,"description":"Execute the authorized server profile","tags":[]string{"delegated"}}}};return nil}
+        if method=="agent.card"||method=="GetExtendedAgentCard"{modes:=[]string{"text/plain","application/json"};for _,kind:=range []string{"image/png","application/pdf"}{if l.media[g.Profile][kind]{modes=append(modes,kind)}};result=map[string]any{"name":"Agenux-cli","description":"Delegated "+g.Profile+" tasks","version":l.BuildVersion,"supportedInterfaces":[]any{map[string]string{"url":"a2x://"+l.instance,"protocolBinding":"A2X","protocolVersion":"1.0"}},"capabilities":map[string]bool{"streaming":true,"pushNotifications":len(l.endpoints)>0,"extendedAgentCard":true},"defaultInputModes":modes,"defaultOutputModes":[]string{"text/plain"},"skills":[]any{map[string]any{"id":g.Profile,"name":g.Profile,"description":"Execute the authorized server profile","tags":[]string{"delegated"}}}};return nil}
         if strings.Contains(method,"PushNotificationConfig"){return ErrA2APush}
         if method=="ListTasks"{
             rows:=[]Task{};var after int64

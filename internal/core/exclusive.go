@@ -20,7 +20,7 @@ func recoveryToken()(string,[32]byte,error){
 }
 
 func (s *Server) recoverExclusive(auth *identity.Connection,peer *terminalPeer,p map[string]json.RawMessage)(any,error){
-    principal,err:=auth.Authorize();if err!=nil{return nil,err}
+    principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return nil,err}
     r:=s.terminals;if r==nil{return nil,errUnsupported}
     sid:=stringParam(p,"sessionId");token:=stringParam(p,"recoveryToken")
     if len(p)!=2||len(token)!=43{return nil,errExclusive}
@@ -28,7 +28,7 @@ func (s *Server) recoverExclusive(auth *identity.Connection,peer *terminalPeer,p
     r.mu.Lock();defer r.mu.Unlock()
     saved,ok:=r.recovery[key]
     if !ok||!saved.disconnected||subtle.ConstantTimeCompare(saved.digest[:],digest[:])!=1{return nil,errExclusive}
-    job:=r.jobs[key];if job==nil||job.Snapshot().Finished{return nil,errExclusive}
+    if r.activeDone(key)==nil{return nil,errExclusive}
     next,hash,err:=recoveryToken();if err!=nil{return nil,err}
     r.exclusive[key]=peer.id;r.recovery[key]=ownerRecovery{digest:hash}
     return map[string]string{"sessionId":sid,"recoveryToken":next},nil
@@ -39,7 +39,7 @@ type ownerRecovery struct{digest [32]byte;disconnected bool}
 // Ownership uses the server-generated connection ID. Attachment IDs supplied
 // by clients never grant ownership, even across connections of one principal.
 func (s *Server) openExclusive(auth *identity.Connection,peer *terminalPeer,p map[string]json.RawMessage)(any,error){
-    principal,err:=auth.Authorize();if err!=nil{return nil,err}
+    principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return nil,err}
     r:=s.terminals;if r==nil{return nil,errUnsupported}
     r.mu.Lock();defer r.mu.Unlock()
     token,hash,err:=recoveryToken();if err!=nil{return nil,err}
@@ -52,21 +52,27 @@ func (s *Server) openExclusive(auth *identity.Connection,peer *terminalPeer,p ma
     return result,nil
 }
 
-// A disconnected owner leaves a running terminal protected through process
-// exit. Once idle, the saved history can be resumed normally.
+// The registry lock protects both a PTY and a detached structured turn.
+func(r *terminalRegistry)activeDone(key string)<-chan struct{}{
+    if turn:=r.turns[key];turn!=nil{return turn.done}
+    if job:=r.jobs[key];job!=nil&&!job.Snapshot().Finished{return job.Done()}
+    return nil
+}
+
+// Once idle, the saved history can be resumed normally.
 func (r *terminalRegistry) ownerDisconnected(id string){
     r.mu.Lock();defer r.mu.Unlock()
     for key,owner:=range r.exclusive{
         if owner!=id{continue}
-        if job:=r.jobs[key];job!=nil&&!job.Snapshot().Finished{
+        if done:=r.activeDone(key);done!=nil{
             saved:=r.recovery[key];saved.disconnected=true;r.recovery[key]=saved
-            go func(key string,done <-chan struct{}){<-done;r.mu.Lock();if r.exclusive[key]==id{delete(r.exclusive,key);delete(r.recovery,key)};r.mu.Unlock()}(key,job.Done())
+            go func(key string,done <-chan struct{}){<-done;r.mu.Lock();if r.exclusive[key]==id{delete(r.exclusive,key);delete(r.recovery,key)};r.mu.Unlock()}(key,done)
         }else{delete(r.exclusive,key);delete(r.recovery,key)}
     }
 }
 
 func (s *Server) checkSessionEdit(auth *identity.Connection,peer *terminalPeer,sid string)error{
-    principal,err:=auth.Authorize();if err!=nil{return err}
+    principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return err}
     r:=s.terminals;if r==nil{return nil}
     r.mu.Lock();defer r.mu.Unlock()
     if owner:=r.exclusive[principal.ID+":"+sid];owner!=""&&owner!=peer.id{return errExclusive}

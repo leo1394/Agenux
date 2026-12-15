@@ -1,0 +1,17 @@
+[Unit]
+Description=Agenux user instance %i
+StartLimitBurst=3
+StartLimitIntervalSec=60
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/agenux --instance %i service run
+UMask=0077
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+NoNewPrivileges=yes
+LimitCORE=0
+StandardOutput=null
+StandardError=journal
+[Install]
+WantedBy=default.target

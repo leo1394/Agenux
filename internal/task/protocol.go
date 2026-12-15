@@ -14,6 +14,7 @@ func (l *Ledger) view(d document,t Task)map[string]any{
     if t.AttemptID!=""{attempt=t.AttemptID};if t.State=="completed"{artifact=map[string]any{"name":"report.txt","mimeType":"text/plain","text":t.Artifact,"sha256":digest(t.Artifact)}}
     if t.State=="completed"&&len(t.ResultParts)>0&&string(t.ResultParts)!="null"{a:=artifact.(map[string]any);a["parts"]=t.ResultParts;a["sha256"]=digest(string(t.ResultParts));if t.ReplyMode!=""{a["replyMode"]=t.ReplyMode}}
     result:=map[string]any{"taskId":t.ID,"grantId":t.GrantID,"actorId":actor,"principalId":t.Principal,"instanceId":l.instance,"profile":t.Profile,"state":t.State,"attemptId":attempt,"createdAt":t.Created,"failure":failure,"artifact":artifact,"usage":t.Usage,"model":nil,"error":nil}
+    if t.NativeSession!=""{result["sessionId"]=t.NativeSession;result["contextId"]=t.ContextID;if t.NativeRun!=""{result["runId"]=t.NativeRun;result["resultSource"]="controller"}}
     attempts,timing:=attemptHistory(t,l.now().UnixMilli());result["attempts"]=attempts;result["timing"]=timing
     if t.Model!=""{result["model"]=t.Model};if t.Dispatch!=nil{result["dispatchContext"]=t.Dispatch};return result
 }

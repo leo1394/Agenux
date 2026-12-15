@@ -51,6 +51,7 @@ type Creator func(context.Context,Plan)(string,error)
 type Native struct{state *store.Store;sessions *session.Repository;profile Profile;fingerprint string;create Creator}
 type binding struct {
     Version int `json:"version"`
+    Instance string `json:"instanceId,omitempty"`
     Principal string `json:"principal"`
     Session string `json:"session"`
     ProjectID string `json:"projectId,omitempty"`
@@ -61,7 +62,7 @@ type binding struct {
 }
 func absolute(path string)bool{return filepath.IsAbs(path)&&filepath.Clean(path)==path&&!strings.ContainsRune(path,0)}
 func New(state *store.Store,sessions *session.Repository,p Profile,create Creator)(*Native,error){
-    if state==nil||sessions==nil||p.Type=="opencode"&&create==nil{return nil,ErrProfile}
+    if state==nil||sessions==nil||Lookup(p.Type).CreatesSession()&&create==nil{return nil,ErrProfile}
     fingerprint,err:=ProfileFingerprint(p);if err!=nil{return nil,err};p.Environment=append([]string{},p.Environment...)
     return &Native{state:state,sessions:sessions,profile:p,fingerprint:fingerprint,create:create},nil
 }
@@ -69,16 +70,17 @@ func New(state *store.Store,sessions *session.Repository,p Profile,create Creato
 // executable/storage bindings and never provider credential environment values.
 func ProfileFingerprint(p Profile)(string,error){
     if !absolute(p.Executable)||!absolute(p.DataRoot)||p.Environment==nil{return "",ErrProfile}
-    if p.Type!="pi"&&p.Type!="opencode"{return "",ErrProfile}
-    if p.Type=="pi"&&(!absolute(p.PiEntry)||!absolute(p.Bridge)){return "",ErrProfile}
-    if p.Type=="opencode"&&(p.PiEntry!=""||p.Bridge!=""){return "",ErrProfile}
+    if !Lookup(p.Type).System(){return "",ErrProfile}
+    if Lookup(p.Type).UsesBridge()&&(!absolute(p.PiEntry)||!absolute(p.Bridge)){return "",ErrProfile}
+    if !Lookup(p.Type).UsesBridge()&&(p.PiEntry!=""||p.Bridge!=""){return "",ErrProfile}
     seen:=map[string]bool{};storage:=map[string]string{}
     for _,entry:=range p.Environment{
         key,value,ok:=strings.Cut(entry,"=");if !ok||key==""||strings.ContainsRune(entry,0)||seen[key]{return "",ErrProfile};seen[key]=true
-        switch key{case "HOME","XDG_DATA_HOME","XDG_CONFIG_HOME","PI_CODING_AGENT_DIR":if !absolute(value){return "",ErrProfile};storage[key]=value}
+        switch key{case "HOME","XDG_DATA_HOME","XDG_CONFIG_HOME","PI_CODING_AGENT_DIR","CODEX_HOME":if !absolute(value){return "",ErrProfile};storage[key]=value}
         // Control-plane injection is never a provider environment setting.
         if strings.HasPrefix(key,"AGENUX_")||key=="LD_PRELOAD"||strings.HasPrefix(key,"DYLD_"){return "",ErrProfile}
     }
+    if d:=Lookup(p.Type);d.ConfigKey!=""&&storage[d.ConfigKey]==""{return "",ErrProfile}
     p.Environment=append([]string{},p.Environment...)
     // Environment values can contain provider credentials; do not persist them
     // or a reusable hash of them in binding metadata.
@@ -96,27 +98,30 @@ func (n *Native) Plan(ctx context.Context,owner identity.Principal,sid string)(P
     result:=Plan{Principal:owner.ID,Session:sid,ProjectID:row.ProjectID,Executable:p.Executable,Directory:cwd,Environment:append([]string{},p.Environment...)}
     file:="native-"+sid+".json"
     record:=binding{Version:1,Principal:owner.ID,Session:sid,ProjectID:row.ProjectID,Profile:n.fingerprint,Type:p.Type,State:"pending"}
+    def:=Lookup(p.Type)
+    if def.Protocol()==ThreadProtocol||def.TerminalOnly(){record.Instance=n.sessions.InstanceID()}
     fresh:=false
     err:=n.state.Update(func(tx *store.Tx)error{
         raw,err:=tx.Read(file,4096,0600)
         if os.IsNotExist(err){fresh=true;data,_:=json.Marshal(record);return tx.Write(file,data)}
         if err!=nil{return err}
-        var saved binding;if json.Unmarshal(raw,&saved)!=nil||saved.Version!=1||saved.Principal!=owner.ID||saved.Session!=sid||saved.ProjectID!=row.ProjectID||saved.Profile!=n.fingerprint||saved.Type!=p.Type{return ErrBinding}
+        var saved binding;if json.Unmarshal(raw,&saved)!=nil||saved.Version!=1||saved.Principal!=owner.ID||saved.Session!=sid||saved.ProjectID!=row.ProjectID||saved.Profile!=n.fingerprint||saved.Type!=p.Type||saved.Instance!=record.Instance{return ErrBinding}
         if saved.State!="ready"{return ErrUncertain}
-        if p.Type=="opencode"&&!nativeID.MatchString(saved.NativeID)||p.Type=="pi"&&saved.NativeID!="pi.jsonl"{return ErrNative}
+        if !def.ValidID(saved.NativeID){return ErrNative}
         record=saved;return nil
     });if err!=nil{return Plan{},err}
     if fresh{
         id:="pi.jsonl"
-        if p.Type=="opencode"{
+        if def.TerminalOnly(){id=sid}
+        if def.CreatesSession(){
             id,err=n.create(ctx,result)
             if err!=nil{return Plan{},ErrUncertain}
-            if !nativeID.MatchString(id){return Plan{},ErrNative}
+            if !def.ValidID(id){return Plan{},ErrNative}
         }
-        record.NativeID=id;record.State="ready"
+        pendingRecord:=record;record.NativeID=id;record.State="ready"
         err=n.state.Update(func(tx *store.Tx)error{
             raw,err:=tx.Read(file,4096,0600);if err!=nil{return err}
-            var pending binding;if json.Unmarshal(raw,&pending)!=nil||pending.State!="pending"||pending.Profile!=n.fingerprint||pending.Principal!=owner.ID||pending.Session!=sid||pending.ProjectID!=row.ProjectID{return ErrBinding}
+            var pending binding;if json.Unmarshal(raw,&pending)!=nil||pending!=pendingRecord{return ErrBinding}
             data,_:=json.Marshal(record);return tx.Write(file,data)
         });if err!=nil{return Plan{},err}
     }
@@ -125,8 +130,8 @@ func (n *Native) Plan(ctx context.Context,owner identity.Principal,sid string)(P
     if _,err=n.sessions.Usable(owner,sid);err!=nil{return Plan{},err}
     if err=ctx.Err();err!=nil{return Plan{},err}
     result.NativeID=record.NativeID
-    if p.Type=="pi"{result.Args=[]string{p.PiEntry,"-e",p.Bridge,"--session",filepath.Join(dir,"pi.jsonl")};result.Args=append(result.Args,InstalledSkillArgs(p)...)}else{result.Args=[]string{"--session",record.NativeID}}
-    return result,nil
+    result.Args,err=def.Arguments(p,owner.ID,sid,record.NativeID)
+    return result,err
 }
 
 // Installed skills are execution-owned; the fixed directory is never supplied by RPC.

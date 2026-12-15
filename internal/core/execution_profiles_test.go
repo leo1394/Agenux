@@ -12,9 +12,9 @@ func TestExecutionProfilesPinDistinctPrincipalHomes(t *testing.T){
     configured:=map[string]ExecutionProfile{first.ID:{UID:70001,Native:profile("/var/agenux/p1")},second.ID:{UID:70002,Native:profile("/var/agenux/p2")}}
     bound,err:=s.buildExecutionProfiles(configured,"/var/agenux/broker.sock");if err!=nil{t.Fatal(err)}
     a,err:=s.sessions.Open(first);if err!=nil{t.Fatal(err)};b,err:=s.sessions.Open(second);if err!=nil{t.Fatal(err)}
-    ap,err:=bound[first.ID].native.Plan(context.Background(),first,a);if err!=nil{t.Fatal(err)};bp,err:=bound[second.ID].native.Plan(context.Background(),second,b);if err!=nil{t.Fatal(err)}
+    ap,err:=bound[first.ID].Native.Plan(context.Background(),first,a);if err!=nil{t.Fatal(err)};bp,err:=bound[second.ID].Native.Plan(context.Background(),second,b);if err!=nil{t.Fatal(err)}
     if ap.Environment[0]!="HOME=/var/agenux/p1"||bp.Environment[0]!="HOME=/var/agenux/p2"||!strings.Contains(ap.Directory,first.ID)||!strings.Contains(bp.Directory,second.ID){t.Fatal("execution identity mixed")}
-    configured[first.ID].Native.Environment[0]="HOME=/changed";again,err:=bound[first.ID].native.Plan(context.Background(),first,a);if err!=nil||again.Environment[0]!=ap.Environment[0]{t.Fatal("profile not immutable",err)}
+    configured[first.ID].Native.Environment[0]="HOME=/changed";again,err:=bound[first.ID].Native.Plan(context.Background(),first,a);if err!=nil||again.Environment[0]!=ap.Environment[0]{t.Fatal("profile not immutable",err)}
     configured[first.ID]=ExecutionProfile{UID:70002,Native:profile("/var/agenux/p1")};if _,err=s.buildExecutionProfiles(configured,"/var/agenux/broker.sock");err!=ErrConfig{t.Fatal("shared UID accepted")}
     configured[first.ID]=ExecutionProfile{UID:70001,Native:profile("/var/agenux/p2")};if _,err=s.buildExecutionProfiles(configured,"/var/agenux/broker.sock");err!=ErrConfig{t.Fatal("shared HOME accepted")}
 }

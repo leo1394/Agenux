@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/platform"
     "agenux-cli/internal/adapter"
     "agenux-cli/internal/identity"
     "encoding/json"
@@ -33,7 +34,7 @@ func TestIsolationNeverFallsBackToCurrentUID(t *testing.T){
     if _,err:=policy.Start(identity.Principal{},"00000000-0000-4000-8000-000000000001",adapter.Plan{},80,24);err!=ErrIsolation{t.Fatal(err)}
 }
 func TestIsolationRejectsUserWritablePaths(t *testing.T){
-    root:=t.TempDir();if rootPath(root,true)!=ErrIsolation{t.Fatal("unprivileged directory accepted")}
+    root:=t.TempDir();if platform.RootPath(root,true)!=ErrIsolation{t.Fatal("unprivileged directory accepted")}
 }
 
 func TestIsolationConfigurationPathsArePrincipalAndTypeBound(t *testing.T){

@@ -102,6 +102,9 @@ func commitMFAWithService(call func(mfaStateRequest)(mfaStateReply,error),servic
 func mfaAdmin(action string)error{
     name:=os.Getenv("AGENUX_INSTANCE");if name==""{name="default"}
     reader:=hostManagementReader();c,err:=managementContext(reader,name);if err!=nil{return err}
+    return mfaForContext(action,name,reader,c,nil)
+}
+func mfaForContext(action,name string,reader managementReader,c nativeAgentContext,control *mfaServiceControl)error{
     if action=="rotate"&&c.config!=nil&&os.Geteuid()!=0{return errors.New("MFA rotation for a registered service requires sudo")}
     ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM,syscall.SIGHUP);defer cancel()
     client,err:=startMFAAdminClient(ctx,c);if err!=nil{return err};defer client.close()
@@ -117,6 +120,7 @@ func mfaAdmin(action string)error{
         service.start=func()error{return lifecycle.startRegistered(base,unit,label)}
         active,e:=service.running();if e!=nil{return e};if active&&os.Geteuid()!=0{return errors.New("Updating MFA for a running service requires sudo")}
     }
+    if control!=nil{service=*control}
     key,counter,canceled,err:=prepareMFAKey(ctx,action,os.Stdin,os.Stdout);if err!=nil{return err};if canceled{fmt.Println("Canceled");return nil}
     if ctx.Err()!=nil{return ctx.Err()}
     if err=commitMFAWithService(client.call,service,key,counter);err!=nil{return err}

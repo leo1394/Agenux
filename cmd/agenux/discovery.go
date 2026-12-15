@@ -1,6 +1,8 @@
 package main
 
 import (
+    "agenux-cli/internal/transport/a2x"
+    "agenux-cli/internal/adapter"
     "agenux-cli/internal/identity"
     "encoding/json"
     "errors"
@@ -8,7 +10,6 @@ import (
     "net"
     "os"
     "os/exec"
-    "os/signal"
     "os/user"
     "path/filepath"
     "regexp"
@@ -22,9 +23,10 @@ import (
 
 const discoverySocket="/usr/local/var/run/agenux-discovery/service.sock"
 var instanceNamePattern=regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-type discoveryEntry struct{Name string `json:"name"`;Type string `json:"type"`;Status string `json:"status"`}
-type discoveryResult struct{Version int `json:"version"`;Instances []discoveryEntry `json:"instances"`}
+type discoveryEntry=a2x.DiscoveryEntry
+type discoveryResult=a2x.DiscoveryResult
 type discoveryConfig struct{
+    systemName string
     ServiceUser string `json:"service_user"`
     Users []string `json:"users"`
     Agent string `json:"agent"`
@@ -52,7 +54,7 @@ func readTrustedManagementConfig(path string,owner uint32,destination any)error{
 func readDiscoveryConfig(path string,owner uint32)(discoveryConfig,error){
     var c discoveryConfig;var raw json.RawMessage;if err:=readTrustedManagementConfig(path,owner,&raw);err!=nil{return c,err}
     var version struct{Version int;Scope string};if json.Unmarshal(raw,&version)!=nil{return c,errors.New("invalid service configuration")}
-    if version.Scope=="production"||version.Version==2{var deployment candidateDeployment;if json.Unmarshal(raw,&deployment)!=nil||!validDeploymentScope(deployment){return c,errors.New("invalid production service configuration")};c.Agent=deployment.Core.AgentType;c.Transport="subsystem";c.MFA=true;c.ServiceUser="isolated-control";c.Identities=map[string]string{};for _,account:=range deployment.Allowed{c.Users=append(c.Users,account.Name);c.Identities[account.Name]=account.Identity};return c,nil}
+    if version.Scope=="production"||version.Version==2{var deployment candidateDeployment;if json.Unmarshal(raw,&deployment)!=nil||!validDeploymentScope(deployment)||!adapter.Lookup(deployment.Core.AgentType).System(){return c,errors.New("invalid production service configuration")};c.systemName=deployment.Core.InstanceName;c.Agent=deployment.Core.AgentType;c.Transport="subsystem";c.MFA=true;c.ServiceUser="isolated-control";c.Identities=map[string]string{};for _,account:=range deployment.Allowed{c.Users=append(c.Users,account.Name);c.Identities[account.Name]=account.Identity};return c,nil}
     err:=json.Unmarshal(raw,&c);return c,err
 }
 func currentAccountIdentity(account *user.User)(string,error){
@@ -83,7 +85,8 @@ func discoverRows(base,units string,linux bool,owner uint32,account *user.User,i
         if err:=trustedDiscoveryPath(filepath.Join(units,label),owner);err!=nil{if os.IsNotExist(err){continue};return result,err}
         resolved,err:=resolvedManagementBase(dir,name,owner);if err!=nil{return result,err};dir=resolved
         c,err:=readDiscoveryConfig(filepath.Join(dir,"config.json"),owner);if err!=nil{return result,err}
-        if c.Identities[account.Username]!=identity{continue}
+        if c.systemName!=""&&c.systemName!=name{return result,errors.New("system instance name mismatch")}
+        if identity==""||c.Identities[account.Username]!=identity{continue}
         allowed:=c.Users==nil
         for _,name:=range c.Users{if name==account.Username{allowed=true}}
         if !allowed{continue}
@@ -102,44 +105,24 @@ func discoveryForUID(uid uint32)(discoveryResult,error){
     base,units:="/Library/Application Support/AgenuxSubsystem","/Library/LaunchDaemons"
     linux:=runtime.GOOS=="linux";if linux{base="/var/lib/agenux-deployment";units="/etc/systemd/system"}
     return discoverRows(base,units,linux,0,account,identity,func(name string)bool{
+        // A migrated instance can retain a private socket outside the current
+        // local CLI layout. Only the root-owned deployment selects that path.
+        dir,_,_,err:=hostManagementReader().paths(name);if err!=nil{return false}
+        path:=filepath.Join(dir,"config.json")
+        var header struct{Scope string;Version int}
+        if readTrustedManagementConfig(path,0,&header)!=nil{return false}
+        if header.Scope=="production"||header.Version==2{
+            cfg,err:=readCandidateDeployment(path)
+            if err!=nil||cfg.Core.InstanceName!=name{return false}
+            conn,err:=candidateConnection(cfg.PublicSocket);if err!=nil{return false}
+            conn.Close();return true
+        }
         conn,err:=localIngress(name)
         if err!=nil{return false};conn.Close();return true
     })
 }
 func discoveryPeer(peer *net.UnixConn,lookup func(uint32)(discoveryResult,error)){
-    defer peer.Close();peer.SetDeadline(time.Now().Add(20*time.Second))
-    raw,err:=peer.SyscallConn();if err!=nil{return};var uid uint32;var credErr error
-    if raw.Control(func(fd uintptr){uid,credErr=peerUID(int(fd))})!=nil||credErr!=nil{return}
-    result,err:=lookup(uid);if err!=nil{return}
-    data,err:=json.Marshal(result);if err!=nil||len(data)+1>65536{return}
-    peer.Write(append(data,'\n'))
+    a2x.DiscoveryPeer(peer,lookup,peerUID)
 }
-func serveDiscovery()error{
-    if os.Geteuid()!=0{return errors.New("discovery service requires root")}
-    if err:=trustedDiscoveryPath(filepath.Dir(discoverySocket),0);err!=nil{return err}
-    if st,err:=os.Lstat(discoverySocket);err==nil{
-        if st.Mode()&os.ModeSocket==0||st.Sys().(*syscall.Stat_t).Uid!=0{return errors.New("unsafe discovery socket")}
-        probe,e:=net.DialTimeout("unix",discoverySocket,time.Second);if e==nil{probe.Close();return errors.New("discovery already running")}
-        if err=os.Remove(discoverySocket);err!=nil{return err}
-    }else if !os.IsNotExist(err){return err}
-    listener,err:=net.ListenUnix("unix",&net.UnixAddr{Name:discoverySocket,Net:"unix"});if err!=nil{return err};defer listener.Close()
-    if err=os.Chmod(discoverySocket,0666);err!=nil{return err}
-    signals:=make(chan os.Signal,1);signal.Notify(signals,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(signals)
-    done:=make(chan struct{});defer close(done)
-    go func(){select{case <-signals:listener.Close();case <-done:}}()
-    slots:=make(chan struct{},8)
-    for{peer,err:=listener.AcceptUnix();if err!=nil{if errors.Is(err,net.ErrClosed){return nil};return err}
-        select{case slots<-struct{}{}:go func(){defer func(){<-slots}();discoveryPeer(peer,discoveryForUID)}();default:peer.Close()}
-    }
-}
-func discover()error{
-    if err:=trustedDiscoveryPath(filepath.Dir(discoverySocket),0);err!=nil{return errors.New("Agenux discovery service unavailable")}
-    st,err:=os.Lstat(discoverySocket);if err!=nil||st.Mode()&os.ModeSocket==0||st.Sys().(*syscall.Stat_t).Uid!=0{return errors.New("Agenux discovery service unavailable")}
-    conn,err:=net.DialTimeout("unix",discoverySocket,3*time.Second);if err!=nil{return errors.New("Agenux discovery service unavailable")};defer conn.Close()
-    conn.SetDeadline(time.Now().Add(20*time.Second))
-    raw,err:=conn.(*net.UnixConn).SyscallConn();if err!=nil{return err};var uid uint32;var credErr error
-    if raw.Control(func(fd uintptr){uid,credErr=peerUID(int(fd))})!=nil||credErr!=nil||uid!=0{return errors.New("untrusted discovery service")}
-    data,err:=io.ReadAll(io.LimitReader(conn,65537));if err!=nil||len(data)>65536{return errors.New("invalid discovery response")}
-    var result discoveryResult;if json.Unmarshal(data,&result)!=nil||result.Version!=1||result.Instances==nil||len(result.Instances)>128{return errors.New("invalid discovery response")}
-    return json.NewEncoder(os.Stdout).Encode(result)
-}
+func serveDiscovery()error{return a2x.ServeDiscovery(discoverySocket,discoveryForUID,peerUID,trustedDiscoveryPath)}
+func discover()error{return a2x.Discover(discoverySocket,peerUID,trustedDiscoveryPath,os.Stdout)}

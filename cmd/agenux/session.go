@@ -6,6 +6,7 @@ import (
     "errors"
     "fmt"
     "os"
+    "net"
     "os/signal"
     "syscall"
     "golang.org/x/term"
@@ -25,10 +26,11 @@ func parseLocalAction(args []string)(localAction,error){
     default:return a,usage
     };return a,nil
 }
-func sessionCommand(args []string)error{
+func sessionCommand(args []string)error{return sessionUsing(args,localIngress)}
+func sessionUsing(args []string,ingress func(string)(*net.UnixConn,error))error{
     action,e:=parseLocalAction(args);if e!=nil{return e};instance:=os.Getenv("AGENUX_INSTANCE");if instance==""{instance="default"};if !instanceNamePattern.MatchString(instance){return errors.New("invalid instance")}
     ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM,syscall.SIGHUP);defer cancel()
-    peer,e:=localIngress(instance);if e!=nil{return e};client:=newLocalRPC(ctx,peer);defer client.close()
+    peer,e:=ingress(instance);if e!=nil{return e};client:=newLocalRPC(ctx,peer);defer client.close()
     var init struct{MFARequired bool};if e=client.call("initialize",map[string]any{"version":1,"tools":[]any{}},&init);e!=nil{return e}
     if init.MFARequired{
         if e=privateMFATerminal(os.Stdin,os.Stderr);e!=nil{return e}

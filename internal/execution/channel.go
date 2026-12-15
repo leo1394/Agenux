@@ -3,6 +3,7 @@
 package execution
 
 import (
+    "agenux-cli/internal/adapter"
     "agenux-cli/internal/identity"
     "context"
     "crypto/rand"
@@ -22,8 +23,8 @@ import (
 )
 
 var ErrChannel=errors.New("INVALID_RUN_CHANNEL")
-type ToolRequest struct{Name string `json:"name"`;Arguments map[string]any `json:"arguments"`}
-type ToolResult struct{Content []map[string]any `json:"content"`;IsError bool `json:"isError,omitempty"`}
+type ToolRequest = adapter.ToolRequest
+type ToolResult = adapter.ToolResult
 type ToolDispatch func(context.Context,string,ToolRequest)(ToolResult,error)
 type RunChannel struct{
     directory,path,token string

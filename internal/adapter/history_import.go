@@ -11,6 +11,7 @@ import (
     "io"
     "path/filepath"
     "regexp"
+    "reflect"
     "strings"
     "time"
     "unicode/utf8"
@@ -53,3 +54,36 @@ func CloneHistory(kind string,raw []byte,seed,sid,directory string)([]byte,strin
 func rawString(row map[string]json.RawMessage,key string)string{var value string;json.Unmarshal(row[key],&value);return value}
 func clonedID(prefix,seed string)string{hash:=sha256.Sum256([]byte(seed));return fmt.Sprintf("%s_%s",prefix,hex.EncodeToString(hash[:])[:26])}
 func HistoryDirectory(profile Profile,principal,sid string)string{return filepath.Join(profile.DataRoot,principal,sid)}
+
+func(d Definition)ImportFilename()(string,error){
+    if d.Imports{
+        switch d.Protocol(){
+        case BridgeProtocol:return "pi.jsonl",nil
+        case SessionAPI:return "opencode-export.json",nil
+        }
+    }
+    return "",ErrImportUnsupported
+}
+
+func(d Definition)SameImport(existing,payload []byte,native,directory string)bool{
+    if !d.Imports{return false}
+    if d.Protocol()==BridgeProtocol{return bytes.Equal(existing,payload)}
+    if d.Protocol()!=SessionAPI{return false}
+    var a,b map[string]json.RawMessage
+    if json.Unmarshal(existing,&a)!=nil||json.Unmarshal(payload,&b)!=nil{return false}
+    var x,y any
+    if json.Unmarshal(a["messages"],&x)!=nil||json.Unmarshal(b["messages"],&y)!=nil||!reflect.DeepEqual(x,y){return false}
+    var info struct{ID,Directory string}
+    return json.Unmarshal(a["info"],&info)==nil&&info.ID==native&&info.Directory==directory
+}
+
+func(d Definition)FinishImport(path,native string,payload []byte,run func(...string)([]byte,error))error{
+    if !d.Imports{return ErrImportUnsupported}
+    if d.Protocol()==BridgeProtocol{return nil}
+    if d.Protocol()!=SessionAPI||run==nil{return ErrImportUnsupported}
+    if _,err:=run("import",path);err!=nil{return err}
+    exported,err:=run("export",native);if err!=nil{return err}
+    var actual,expected struct{Info struct{ID,Directory string};Messages any}
+    if json.Unmarshal(exported,&actual)!=nil||json.Unmarshal(payload,&expected)!=nil||actual.Info!=expected.Info||!reflect.DeepEqual(actual.Messages,expected.Messages){return ErrImportFailed}
+    return nil
+}

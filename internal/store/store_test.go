@@ -8,12 +8,20 @@ import (
     "time"
     "os"
     "path/filepath"
+    "syscall"
     "testing"
 )
+
+func checkPrivateDescriptor(t *testing.T,file *os.File){
+    t.Helper()
+    flags,_,err:=syscall.Syscall(syscall.SYS_FCNTL,file.Fd(),syscall.F_GETFD,0)
+    if err!=0||flags&syscall.FD_CLOEXEC==0{t.Fatal("state lock could survive exec",err)}
+}
 
 func TestSingleWriterAndReopen(t *testing.T){
     home:=t.TempDir();os.Chmod(home,0700)
     a,err:=OpenCandidate(home);if err!=nil{t.Fatal(err)}
+    checkPrivateDescriptor(t,a.lock)
     if b,err:=OpenCandidate(home);!errors.Is(err,ErrLocked){if b!=nil{b.Close()};t.Fatalf("second writer: %v",err)}
     err=a.Update(func(tx *Tx)error{return tx.Write("counter",[]byte("17"))});if err!=nil{t.Fatal(err)}
     if err=a.Close();err!=nil{t.Fatal(err)}
@@ -78,4 +86,22 @@ func TestTransactionCannotEscapeLockLifetime(t *testing.T){
     s.Close()
     if err=captured.Write("escaped",[]byte("no"));err!=ErrClosed{t.Fatal("escaped transaction wrote after unlock",err)}
     if _,err=captured.Read("go-core.version",16,0600);err!=ErrClosed{t.Fatal("escaped transaction read after unlock",err)}
+}
+
+func TestPrivateJSONFence(t *testing.T){
+    dir:=t.TempDir()
+    if err:=os.Chmod(dir,0700);err!=nil{t.Fatal(err)}
+    lock,err:=LockPrivateDir(dir);if err!=nil{t.Fatal(err)};defer lock.Close()
+    checkPrivateDescriptor(t,lock)
+    if another,e:=LockPrivateDir(dir);e==nil{another.Close();t.Fatal("two writers")}
+    path:=filepath.Join(dir,"state.json")
+    if err=SaveJSON(path,"session");err!=nil{t.Fatal(err)}
+    var v string
+    if err=ReadJSON(path,128,&v);err!=nil||v!="session"{t.Fatal("roundtrip",err)}
+    if ReadJSON(path,2,&v)==nil{t.Fatal("oversized")}
+    link:=filepath.Join(dir,"alias")
+    if err=os.Symlink(path,link);err!=nil{t.Fatal(err)}
+    if ReadJSON(link,128,&v)==nil||SaveJSON(link,"changed")==nil{t.Fatal("followed symlink")}
+    if err=os.Link(path,filepath.Join(dir,"second"));err!=nil{t.Fatal(err)}
+    if ReadJSON(path,128,&v)==nil||SaveJSON(path,"changed")==nil{t.Fatal("shared inode")}
 }

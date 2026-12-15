@@ -1,6 +1,7 @@
 package main
 
 import (
+    "agenux-cli/internal/execution"
     "agenux-cli/internal/deployment"
     "context"
     "os/signal"
@@ -21,8 +22,8 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "0.1.6"
-var versionDate = "2026-12-11"
+var version = "0.1.7"
+var versionDate = "2026-12-16"
 const repositoryURL = "https://github.com/leo1394/agenux"
 
 type manifest struct {
@@ -73,12 +74,20 @@ func run(args []string)error{
     self,err:=os.Executable();if err!=nil{return err}
     args,err=commandArgs(args);if err!=nil{return err}
     if len(args)==0{return nil}
+    if args[0]=="consumer"{
+        if len(args)==4&&args[1]=="headless-worker"{return execution.HeadlessWorker(args[2],args[3])}
+        if len(args)==3&&args[1]=="codex-worker"{return execution.CodexWorker(args[2])}
+        if len(args)!=4 || args[1]!="serve" || args[2]!="--config"{return errors.New("usage: agenux consumer serve --config FILE")}
+        return serveConsumer(args[3])
+    }
+    if handled,e:=dispatchUserInstance(args);handled{return e}
     if args[0]=="upgrade"{return upgradeCLI(self,args[1:])}
     if args[0]=="runtime" {
         if args[1]!="install"{return managedRuntimeCommand(args[1:],os.Stdout)}
-        legacyOpenCode:=false
-        for i,arg:=range args[2:]{if arg=="--agent" && i+3<len(args) && args[i+3]=="opencode"{legacyOpenCode=true}}
-        if !legacyOpenCode{return installPiRuntime(self,args[2:])}
+        legacyOpenCode,provision:=false,false
+        for i,arg:=range args[2:]{if arg=="--dest"||strings.HasPrefix(arg,"--dest="){provision=true};if arg=="--agent" && i+3<len(args) && args[i+3]=="opencode"{legacyOpenCode=true}}
+        if !legacyOpenCode||provision{return installRuntime(self,args[2:])}
+        if err=checkInstallTarget(hostManagementReader(),os.Getenv("AGENUX_INSTANCE"),"opencode");err!=nil{return err}
     }
     if args[0]=="mfa-state-worker"{if len(args)!=2{return errMFAAdmin};return runMFAStateWorker(args[1],os.Stdin,os.Stdout)}
     if args[0]=="installation"{ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer cancel();return deployment.RunProductionInstall(ctx,args[1:],os.Stdout)}

@@ -2,16 +2,16 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) in Go. Connect over SSH to the machine running your agent, then use Janus or the local CLI to open sessions, resume work and manage tasks.
+Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) in Go. Connect over SSH to the machine running your agent, then use Janus or the local CLI to open sessions, resume work and manage tasks. Apps can use HTTPS and OAuth for isolated conversations with text and multimedia, and share selected business functions with a remote agent through the Agenux Host SDK.
 
 - **Secure connections and instance discovery.** Sign in over SSH and complete MFA when the instance requires it. The client selects the sole accessible instance automatically or lets the caller choose among several. An explicit selection disables fallback, and reconnecting verifies the original binding.
 - **Per-user isolation.** Agenux identifies users from trusted connections and scopes API access to their projects, sessions, terminals and tasks. OS accounts or model credentials can still be shared.
-- **Cross-device viewing, control and recovery.** Several devices can watch one managed terminal, and an authorized device can request input control. After a disconnect, reattach to the running process. After the process exits, continue from saved session history.
+- **Cross-device viewing, control and recovery.** Several devices can watch one managed terminal, and an authorized device can request input control. After a disconnect, reattach to the running process. Adapters with history support can resume after process exit.
 - **Model choice and adapter capabilities.** Choose a provider and model in runtimes such as Pi. Clients enable native terminals, structured messages, local tools and delegated tasks independently according to the capabilities each adapter advertises.
-- **Workstation tools for remote agents.** Share selected tools through Janus for the current connection. When a remote agent calls back, the client checks the tool name and session on each call.
+- **Shared MCP tools.** Janus shares selected tools for one A2X connection. An app can start with a single button such as “Explain upload failure” and share one read-only tool for that HTTPS message. The host approves each call and returns the result.
 - **Delegation and durable tasks.** Delegate work with expiring, revocable grants. An accepted durable task can continue after the client disconnects. Callers can retry with an idempotency key and inspect status, events, artifacts and usage within the grant’s scope.
 
-[Install](#install) · [Quick start](#quickstart) · [Commands](#commands)
+[Install](#install) · [Quick start](#quickstart) · [Architecture](#architecture) · [Commands](#commands)
 
 <a id="install"></a>
 
@@ -79,17 +79,83 @@ Use `agenux session new --exclusive` or `janus connect DEVICE --exclusive` to cr
 
 ## Architecture
 
-Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) on the agent host.
+Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) on the agent host. Use **OpenSSH + A2X** for native terminals and delegated tasks. Use **HTTPS + OAuth** for in-app chat and tool calls without giving users a server account.
 
-[Janus Confidential CLI](https://github.com/leo1394/homebrew-janus) manages SSH connections and remote AI agents. It uses A2X over SSH to open or resume sessions on an Agenux host.
+![Apps select tools and approve calls through the Host SDK. The HTTPS gateway routes sessions and tool requests to Agenux Core and authorization to Agenux Console.](assets/architecture-en.svg)
 
-### End-to-end design
+[View Mermaid source](assets/architecture-en.mmd)
 
-A2X carries newline-delimited JSON-RPC 2.0 over authenticated SSH. The client calls `initialize`, completes MFA if required, then confirms the instance identity with `agent.info`. The `principal-v1` declaration signals per-user API isolation. Clients use `capabilities` and `methods` to determine which operations are available.
+**Unified authorization** checks the verified subject, instance, resource owner, operation and expiry. Personal SSH sessions can run as the login account. Delegated tasks require a valid grant and use its fixed execution profile. OAuth users can access only their authorized sessions and attachments. Console limits built-in scopes and allowed extension tools per application. The host must also approve each call.
 
-The Janus local connection service receives requests from the CLI and the Super Agent, identifies the user or delegation for each request.
+**Shared Agent Runtime** selects the executable by instance name. All HTTPS application deployments require `Runtime.Instance`. Set it to `codex-main` on the HTTPS service to use the same Codex CLI installation as Janus CLI. Upgrade or roll back once. New terminals and the next application turn use the selected version. Running processes and pinned delegated work keep their current version. Each access path has separate credentials, permissions and history. See [runtime configuration](AGENT-ADAPTERS.md#shared-agent-runtime).
 
-![Agenux and Janus Confidential CLI architecture](assets/architecture-en.png)
+**Persistent storage** keeps session records, task context, execution events, artifacts and private attachments. Personal sessions are isolated by user, delegated task context by grant, and application sessions by tenant, application and user identity. Private attachments are accessible only within their owning session. `tasks.submit` records the input and dispatch details of each task. To continue an A2A conversation, reuse the `contextId` under the same `grantId`. Agenux includes history from up to eight recent tasks within the input limit. Native conversation recovery after process exit depends on the CLI.
+
+### Eight responsibilities of Agenux Core
+
+| Module | Responsibilities |
+| --- | --- |
+| **Transport** | **OpenSSH / A2X** handles instance discovery, connections and reconnection. **HTTPS / OAuth / DPoP** accepts access tokens and device key proofs for messages, attachments and SSE event streams |
+| **Identity and lifecycle** | Maps identities, verifies MFA when required and enforces authorization. Manages instance bindings, session lifecycles, exclusive terminal control, delegated tasks, message deduplication and quotas |
+| **Multimedia Processing** | Checks formats and configured input capabilities. Extracts PDF text, runs OCR or transcribes audio when enabled. Session authorization and storage stay separate |
+| **Shared MCP** | Checks tool catalogs and permissions, routes calls by connection or message, matches results and handles cancellation. The host or an approved extension service runs the tool |
+| **Adapter Registry** | Registers trusted adapters, declares their capabilities, selects an adapter for the instance and request, and rejects unsupported operations |
+| **Agent Adapter Interface** | Defines how Core requests native launch, configuration, protocol translation and session recovery where supported. Each adapter handles the details of its CLI |
+| **Shared Runtime** | Installs runtimes, detects versions, pins delegated work, checks upgrade compatibility, activates upgrades and supports rollback |
+| **Execution Broker** | Selects personal, delegated or application execution environments and isolates OS accounts, processes, working directories, credentials and permissions |
+
+### System instances and managed Agent CLIs
+
+[Janus Confidential CLI](https://github.com/leo1394/homebrew-janus) and Super Agent use the Janus local connection service. It maintains the SSH master connection and identifies the user or delegation behind each request. A2X carries newline-delimited JSON-RPC 2.0 over authenticated SSH. The client calls `initialize`, completes MFA if required, then confirms the instance identity with `agent.info`.
+
+The instance manager selects a registered instance by name, manages service configuration and lifecycle, and checks the binding on reconnect. The session manager verifies ownership and tracks native session IDs, terminal control and application chat histories separately.
+
+The **Managed Agent CLIs** section shows the CLIs currently supported. Core calls each instance’s adapter through a common interface. Developers can add support for a new CLI by implementing and registering an adapter.
+
+Personal SSH sessions and [native delegated sessions](AGENT-ADAPTERS.md#native-delegation) use **the same system agents and adapter capabilities**. Delegation requires a new grant, a dedicated execution account and a separate workspace. [Durable native tasks](AGENT-ADAPTERS.md#durable-native-tasks) stay linked to the grant and session. Pi and OpenCode can finish structured turns after disconnect. For terminal work, the exclusive controller reports the result. Fixed background jobs keep their existing contracts.
+
+**HTTPS applications can use the same Agent CLIs as personal SSH and native delegation.** Administrators select an instance with `Runtime.Instance`. Applications send messages and approved attachments in isolated sessions without access to personal terminals or workspaces. The CLIs below require [non-interactive profiles and a credential proxy](AGENT-ADAPTERS.md#non-interactive-application-workers). Verify each deployed vendor version. Native sessions support exclusive input and reattachment while the process runs. After process exit, they start a new vendor conversation.
+
+| Agent | `--agent TYPE` | Native command |
+| --- | --- | --- |
+| Claude Code | `claude-code` | `claude` |
+| DeepSeek Harness | `deepseek-harness` | `dsh tui` |
+| Antigravity | `antigravity` | `agy` |
+| Grok Build | `grok-build` | `grok` |
+| Kimi Code | `kimi-code` | `kimi` |
+| CodeBuddy | `codebuddy` | `codebuddy` |
+| ZCode | `zcode` | `zcode` |
+
+The `principal-v1` declaration signals per-user API isolation. Clients check `capabilities` and `methods` independently for native terminals, local tools and delegated tasks. System Codex sessions resume by their bound native thread ID. [Private Linux user instances](USER-INSTANCES.md) have a separate registration. To add an agent, follow the [adapter contract and acceptance checklist](AGENT-ADAPTERS.md).
+
+### Application access and OAuth
+
+An app needs one HTTPS service URL. The HTTPS gateway acts as a reverse proxy, routing requests by path to two independent services.
+
+| Path | Service and responsibilities |
+| --- | --- |
+| `/oauth/*` | **Agenux Console** handles anonymous authorization or sign-in, issues, refreshes and revokes OAuth tokens, records audit events and enforces blocks |
+| `/v1/capabilities` | Returns input formats, permissions and limits available to the caller |
+| `/v1/sessions` and its subpaths | The Agenux resource server verifies tokens, DPoP proofs of device key possession and scopes. It manages sessions, messages, private attachments, tool calls and SSE event streams |
+
+Agenux verifies the DPoP signature and request binding locally. For each proof it calls Agenux Console once over a private channel to check the token, key binding and replay status. Only Console connects to Redis. Ongoing streams use token introspection to recheck access without consuming the proof again.
+
+When upgrading, deploy Console first. Remove `RedisSocket`, `RedisUser` and `RedisPassword` from the Agenux resource configuration. Keep the private connection settings. Drain all old HTTPS resource workers and wait at least 66 seconds before routing traffic to the new workers. This prevents reuse of proofs across the two stores.
+
+The client ID identifies the application. The token identifies the user. Agenux isolates sessions by issuer, tenant, application, subject and audience, and loads only the current conversation for each turn. This interface excludes SSH terminals, personal server workspaces and delegated tasks.
+
+**Start with one action.** Add an “Explain failure” button to an upload screen. Disable built-ins, share only `upload_summary` through an extension, and allow that tool for the app in Console. Once the user approves, the tool reads a summary of errors for the current task. The app displays the agent’s advice on the same screen. Retrying uploads requires a separately authorized action.
+
+**Availability.** The restricted gateway for managed Codex currently supports HTTPS tool calls. Check `client_tools` on `/v1/capabilities` before sending a catalog with a message. SSE signals a pending call. The bound device claims it, asks for approval and returns the result. Built-ins and extensions are independent. When enabled, built-in file edits target the selected workspace and shell commands run in a temporary copy.
+
+**Multimedia input is optional.** Applications start with text chat. When the application, token and runtime allow attachments, upload a file to the current session and send its ID with the message. Only explicitly referenced files reach the model. Pi, OpenCode and Codex CLI accept text files, JSON, PNG, JPEG, PDF and WAV with the appropriate configuration. The other CLIs accept text and JSON, with optional OCR for images, text extraction for PDFs and transcription for WAV. Check `input_modes` for native input, text extraction, OCR or speech transcription. Responses remain text. See [supported formats and limits](AGENT-ADAPTERS.md#application-attachments).
+
+<details>
+<summary>Earlier OpenSSH / A2X architecture</summary>
+
+![Earlier Agenux and Janus Confidential CLI architecture](assets/architecture-en.png)
+
+</details>
 
 <!--
 ```mermaid
@@ -113,7 +179,7 @@ flowchart TD
 
 ## Commands
 
-Except for `instances`, use `agenux [--instance NAME] COMMAND`.
+Except for `instances` and `consumer serve`, use `agenux [--instance NAME] COMMAND`.
 
 Omit `--instance` to select the `default` instance.
 
@@ -121,8 +187,10 @@ Omit `--instance` to select the `default` instance.
 | --- | --- |
 | `agenux instances [--json]` | List registered instances, including stopped ones |
 | `agenux runtime install [-r FILE]` | Install agent dependencies and register skills from the manifest (latest Pi by default) |
-| `agenux runtime status` | Show the active, previous and in-use managed Pi or OpenCode revisions |
-| `agenux runtime upgrade [--check] [--version X.Y.Z] [-r FILE]` | Stage and verify a stable Pi or OpenCode release for the selected instance. `--check` leaves the active version unchanged |
+| `agenux runtime install --agent TYPE --dest PATH [--version VERSION]` | Install a non-Pi runtime at a new absolute path for a system deployment |
+| `agenux runtime status` | Show automatic upgrade policy, current, previous and in-use releases |
+| `agenux runtime auto on\|off` | Enable or pause automatic upgrades for this system instance |
+| `agenux runtime upgrade [--check] [--version VERSION] [-r FILE]` | Upgrade now. Use `--check` to verify only and `-r` for Pi requirements |
 | `agenux runtime rollback` | Use the previous runtime revision for future starts |
 | `agenux agent [-- ARGS...]` | Open the instance’s native agent to configure a provider or sign in |
 | `agenux service start [--type subsystem\|stdio] [--agent TYPE] [--mfa]` | Start a registered service and enable it at boot. Registration or updates via flags require the legacy runtime |
@@ -135,11 +203,14 @@ Omit `--instance` to select the `default` instance.
 | `agenux mfa enroll` | Enroll and verify MFA, preserving any existing key |
 | `agenux mfa status` | Show MFA enrollment and enablement without revealing the key |
 | `agenux mfa rotate` | Replace the MFA key after confirmation and verification |
+| `agenux consumer serve --config FILE` | Start the HTTPS chat resource server. Configure a separate OAuth issuer for login and token lifecycle. |
 | `agenux version` / `agenux --version` | Show the CLI version, release date and repository URL |
 | `agenux upgrade` | Upgrade the CLI using its owning Homebrew formula or standalone Linux installer |
 | `agenux help` | Show CLI help |
 
-Managed runtime commands use the production deployment and require administrator access. For example, run `sudo agenux --instance NAME runtime upgrade --version 1.9.0`. The command selects the instance’s agent automatically. OpenCode supports an exact version or the latest stable release. The optional requirements file applies to Pi. A running terminal keeps its runtime version when you reconnect. New processes use the selected version, and retries of an already dispatched task retain its original version. The broker keeps previous releases for rollback. Major runtime version changes require an offline migration. Deploy the updated Agenux service and execution broker before using this feature.
+**Automatic upgrades are enabled by default for production instances.** Deploy the updated service and broker first. Each supervisor checks about one minute after startup and every six hours thereafter. A release must pass integrity and compatibility checks before activation. Running terminals and pinned tasks retain their versions. Major semantic version changes require offline migration.
+
+An explicit version upgrade or a rollback pauses automatic upgrades. Run `sudo agenux --instance NAME runtime auto on` to resume, or `sudo agenux --instance NAME runtime upgrade` to check and upgrade now. Pi requirements pins still apply. DeepSeek Harness follows the upstream `latest` tag, which can include release candidates. ZCode uses administrator-supplied local releases. See [installation requirements and channels](AGENT-ADAPTERS.md#managed-cli-releases).
 
 ### Install and start
 
@@ -227,14 +298,7 @@ reports, reconnecting to a running task, and revocation.
 
 See M2/M3 deployment and acceptance (internal documentation) for the local JSON-RPC/SSE endpoint, grant scope, optional signed webhooks, Docker volume and Codex report adapter. Managed PTYs continue after client detachment until explicit stop or process exit. Multiple clients can view a session; only its current controller can send input. A server restart does not promise continuation of an interrupted interactive turn.
 
-For a delegated Pi report, send inline A2A Parts with `mediaType` and base64
-`raw`. PNG parts go to the model as images. Text PDFs require Poppler's
-`pdftotext` on the service PATH at startup; the Agent Card advertises PDF
-when the tool is available. Extraction covers the first 16 pages and up to
-64 KiB of text per document. Image-only PDFs require OCR upstream. The
-combined encoded binary parts per message must fit within 349,528 bytes,
-each decoded attachment within 256 KiB, and each PNG within 16 megapixels.
-Use a vision-capable Pi provider for images.
+For a delegated Pi report, send up to four inline A2A parts with `mediaType` and base64 `raw`. Allow up to 349,528 encoded bytes in total and 256 KiB per decoded file. PNGs require a vision-capable provider and may contain up to 8 million pixels. For text PDFs, pin Poppler's `pdftotext` and sibling `pdfinfo` in the deployment and configure `pdfExecutable`. The processor rejects documents over 16 pages or 64 KiB of extracted text. Run OCR on scans before submission.
 
 ### Go launcher and ACP harnesses
 
@@ -263,11 +327,13 @@ An ACP session receives no client filesystem/MCP/terminal capabilities;
 unattended permission requests are declined. The harness's own local-mode
 tools remain subject to the deployment account and harness policy.
 
-Janus registers platform `a2x` and type `pi`, `codex`, `opencode`,
-`claude-code` or the deployed ACP type. Use one AGENUX_HOME per harness.
+Janus registers platform `a2x` with the type of an accessible system
+instance. Check the deployed instance's advertised methods before use.
+Use one AGENUX_HOME per harness.
 Connect with `janus spawn agent USER@HOST -p PORT` after configuring the
 SSH subsystem. Background jobs use the corresponding TYPE-report profile.
-ACP adds delegated background tasks; the native PTY is available on Pi.
+ACP adds delegated background tasks. Pi, OpenCode and Codex CLI support
+native terminals in managed system instances.
 Task.metadata["a2x.failure"] carries the safe machine-readable failure
 classification. A pending provider login requires action on the execution host.
 

@@ -3,6 +3,8 @@
 package execution
 
 import (
+    "agenux-cli/internal/attachment"
+    "agenux-cli/internal/platform"
     "agenux-cli/internal/identity"
     "agenux-cli/internal/adapter"
     "reflect"
@@ -43,6 +45,9 @@ type FixedTaskRequest struct{
 type fixedTaskReply struct{Status string `json:"status"`;Artifact string `json:"artifact,omitempty"`;Parts json.RawMessage `json:"parts,omitempty"`;ReplyMode string `json:"replyMode,omitempty"`;Usage json.RawMessage `json:"usage,omitempty"`;Model string `json:"model,omitempty"`;Failure string `json:"failure,omitempty"`;SideEffect string `json:"sideEffect,omitempty"`}
 var fixedTaskName=regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 func validFixedProfile(p FixedTaskProfile)bool{
+    if p.Protocol=="native"{
+        return fixedTaskName.MatchString(p.Name)&&p.Executable==""&&p.Directory==""&&len(p.Args)==0&&p.PDFExecutable==""&&p.TimeoutSeconds==0
+    }
     if !fixedTaskName.MatchString(p.Name)||p.TimeoutSeconds<1||p.TimeoutSeconds>600||(p.Protocol!="text"&&p.Protocol!="json"&&p.Protocol!="pi-rpc")||len(p.Args)>128{return false}
     for _,path:=range []string{p.Executable,p.Directory}{if !filepath.IsAbs(path)||filepath.Clean(path)!=path||strings.ContainsRune(path,0){return false}}
     if p.PDFExecutable!=""&&(p.Protocol!="pi-rpc"||!filepath.IsAbs(p.PDFExecutable)||filepath.Clean(p.PDFExecutable)!=p.PDFExecutable||strings.ContainsRune(p.PDFExecutable,0)){return false}
@@ -56,8 +61,8 @@ func validFixedRequest(r *FixedTaskRequest)bool{
     for _,part:=range r.Attachments{
         for key:=range part{switch key{case "raw","mediaType","filename","metadata":default:return false}}
         var kind,value string;if json.Unmarshal(part["mediaType"],&kind)!=nil||json.Unmarshal(part["raw"],&value)!=nil{return false}
-        if !task.ValidMedia(kind,value){return false};total+=len(value)
-    };return total<=349528
+        if !attachment.ValidTaskMedia(kind,value){return false};total+=len(value)
+    };return total<=attachment.MaxEncodedTaskBytes
 }
 func (p *IsolatedPolicy) runTask(ctx context.Context,request BrokerRequest)fixedTaskReply{
     rejected:=fixedTaskReply{Status:"rejected"}
@@ -66,11 +71,11 @@ func (p *IsolatedPolicy) runTask(ctx context.Context,request BrokerRequest)fixed
     profile,ok:=p.profiles[request.Principal];if !ok{return rejected}
     profile,err:=profile.fixedExecutor();if err!=nil{return rejected}
     for _,fixed:=range profile.Tasks{if fixed.Name==request.Task.Profile{
-        if !validFixedProfile(fixed)||rootPath(fixed.Executable,false)!=nil||rootPath(fixed.Directory,true)!=nil||profile.validateHome()!=nil{return rejected}
+        if fixed.Protocol=="native"||!validFixedProfile(fixed)||platform.RootPath(fixed.Executable,false)!=nil||platform.RootPath(fixed.Directory,true)!=nil||profile.validateHome()!=nil{return rejected}
         credential:=profile.credential()
         if fixed.Protocol=="pi-rpc"{
-            if !validPiTaskProfile(fixed,profile.Native)||rootPath(profile.Native.PiEntry,false)!=nil{return rejected}
-            if fixed.PDFExecutable!=""&&rootPath(fixed.PDFExecutable,false)!=nil{return rejected}
+            if !validPiTaskProfile(fixed,profile.Native)||platform.RootPath(profile.Native.PiEntry,false)!=nil{return rejected}
+            if fixed.PDFExecutable!=""&&platform.RootPath(fixed.PDFExecutable,false)!=nil{return rejected}
             entry,releaseRevision,err:=p.acquireRuntime(profile.Native,request.Principal+":"+request.Task.TaskID);if err!=nil{return rejected};defer releaseRevision()
             fixed.Args=append([]string(nil),fixed.Args...);fixed.Args[0]=entry
             return runPiTask(ctx,fixed,profile.Native.Environment,request.Task,credential)

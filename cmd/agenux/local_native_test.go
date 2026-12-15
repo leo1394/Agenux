@@ -15,7 +15,7 @@ import (
     "strings"
     "testing"
     "time"
-    "agenux-cli/internal/transport"
+    "agenux-cli/internal/transport/a2x"
     "github.com/creack/pty"
 )
 func TestLocalModesEveryChunkBoundary(t *testing.T){
@@ -34,7 +34,7 @@ func localTestSocket(t *testing.T)(string,*net.UnixListener){
 func TestLocalRPCQueuedEventAndRedactedError(t *testing.T){
     path,listener:=localTestSocket(t);peer,e:=net.DialUnix("unix",nil,&net.UnixAddr{Name:path,Net:"unix"});if e!=nil{t.Fatal(e)};server,e:=listener.AcceptUnix();if e!=nil{t.Fatal(e)};defer server.Close()
     c:=newLocalRPC(context.Background(),peer);defer c.close()
-    go func(){reader:=transport.NewReader(server);request,_:=reader.Read();server.Write([]byte(`{"jsonrpc":"2.0","method":"terminal.ready","params":{"sessionId":"test"}}`+"\n"));reply,_:=json.Marshal(map[string]any{"jsonrpc":"2.0","id":request["id"],"error":map[string]any{"code":-1,"message":"private provider content"}});server.Write(append(reply,'\n'))}()
+    go func(){reader:=a2x.NewReader(server);request,_:=reader.Read();server.Write([]byte(`{"jsonrpc":"2.0","method":"terminal.ready","params":{"sessionId":"test"}}`+"\n"));reply,_:=json.Marshal(map[string]any{"jsonrpc":"2.0","id":request["id"],"error":map[string]any{"code":-1,"message":"private provider content"}});server.Write(append(reply,'\n'))}()
     e=c.call("session.list",map[string]any{},nil);if e==nil||strings.Contains(e.Error(),"private")||len(c.takePending())!=1{t.Fatal("unsafe RPC error or lost notification",e)}
 }
 func TestLocalNativePTYHelper(t *testing.T){
@@ -54,7 +54,7 @@ func TestLocalNativePTYViewMenuDoesNotSubmitInput(t *testing.T){
     select{case output:=<-observed:if !strings.Contains(output,"Ctrl-]"){t.Fatal(output)};case <-time.After(5*time.Second):t.Fatal("raw terminal not ready")}
     if _,e=master.Write([]byte("must-not-submit\x1dq"));e!=nil{t.Fatal(e)}
     done:=make(chan error,1);go func(){done<-command.Wait()}();select{case e=<-done:if e!=nil{output,_:=os.ReadFile(diagnostic);t.Fatalf("%v: %s",e,output)};case <-time.After(5*time.Second):t.Fatal("menu did not exit")}
-    server.SetReadDeadline(time.Now().Add(time.Second));packet,e:=transport.NewReader(server).Read();if e==nil{t.Fatal("view forwarded input",packet)}
+    server.SetReadDeadline(time.Now().Add(time.Second));packet,e:=a2x.NewReader(server).Read();if e==nil{t.Fatal("view forwarded input",packet)}
 }
 
 func TestLocalNativePTYRestoresOnEOFAndSignal(t *testing.T){
@@ -73,7 +73,7 @@ func TestLocalNativePTYIdleKeepalive(t *testing.T){
     path,listener:=localTestSocket(t);command:=exec.Command(os.Args[0],"-test.run=^TestLocalNativePTYHelper$")
     diagnostic:=filepath.Join(t.TempDir(),"termios");command.Env=append(os.Environ(),"AGENUX_LOCAL_PTY_TEST="+path,"AGENUX_LOCAL_KEEPALIVE_TEST=1","AGENUX_LOCAL_DIAGNOSTIC="+diagnostic)
     master,e:=pty.Start(command);if e!=nil{t.Fatal(e)};defer master.Close();defer func(){if command.ProcessState==nil{command.Process.Kill();command.Wait()}}()
-    listener.SetDeadline(time.Now().Add(5*time.Second));server,e:=listener.AcceptUnix();if e!=nil{t.Fatal(e)};defer server.Close();reader:=transport.NewReader(server)
+    listener.SetDeadline(time.Now().Add(5*time.Second));server,e:=listener.AcceptUnix();if e!=nil{t.Fatal(e)};defer server.Close();reader:=a2x.NewReader(server)
     for i:=0;i<3;i++{
         server.SetReadDeadline(time.Now().Add(time.Second));packet,e:=reader.Read();if e!=nil{t.Fatal("idle client sent no keepalive",e)}
         if string(packet["method"])!=`"agent.info"`||len(packet["id"])==0{t.Fatal("keepalive is not a correlated read-only call")}

@@ -3,7 +3,7 @@ package task
 import (
     "bytes"
     "encoding/base64"
-    "encoding/binary"
+    "agenux-cli/internal/attachment"
     "encoding/json"
     "errors"
     "strings"
@@ -28,11 +28,6 @@ type Message struct{
 }
 func messageString(part map[string]json.RawMessage,key string)(string,bool){raw,exists:=part[key];var value string;if !exists||string(raw)=="null"||json.Unmarshal(raw,&value)!=nil{return "",false};return value,true}
 func utf16Length(s string)int{n:=0;for _,c:=range s{n++;if c>65535{n++}};return n}
-func validMedia(kind,value string)bool{
-    if value==""||len(value)>349528{return false};data,err:=base64.StdEncoding.DecodeString(value);if err!=nil||len(data)>262144||base64.StdEncoding.EncodeToString(data)!=value{return false}
-    if kind=="application/pdf"{return bytes.HasPrefix(data,[]byte("%PDF-"))}
-    return kind=="image/png"&&len(data)>=33&&bytes.Equal(data[:8],[]byte{137,80,78,71,13,10,26,10})&&string(data[12:16])=="IHDR"&&binary.BigEndian.Uint32(data[16:20])>0&&binary.BigEndian.Uint32(data[20:24])>0&&uint64(binary.BigEndian.Uint32(data[16:20]))*uint64(binary.BigEndian.Uint32(data[20:24]))<=16000000
-}
 func parseMessage(raw json.RawMessage,media map[string]bool)(Message,string,*Dispatch,error){
     var m Message;if len(raw)>524288||json.Unmarshal(raw,&m)!=nil||m.Role!="ROLE_USER"||m.MessageID==""||len(m.MessageID)>512||len(m.Parts)==0||len(m.Parts)>256{return m,"",nil,ErrA2AInput}
     text:=[]string{};totalMedia:=0
@@ -42,7 +37,7 @@ func parseMessage(raw json.RawMessage,media map[string]bool)(Message,string,*Dis
         }else if raw,ok:=part["data"];ok{if !json.Valid(raw){return m,"",nil,ErrA2AInput};var compact bytes.Buffer;json.Compact(&compact,raw);text=append(text,compact.String())
         }else{
             kind,_:=messageString(part,"mediaType");value,ok:=messageString(part,"raw");if !ok{return m,"",nil,ErrA2AContent}
-            if media[kind]{totalMedia+=len(value);if !validMedia(kind,value)||totalMedia>349528{return m,"",nil,ErrA2AInput};text=append(text,"[Attached "+kind+"]")
+            if media[kind]{totalMedia+=len(value);if !attachment.ValidTaskMedia(kind,value)||totalMedia>attachment.MaxEncodedTaskBytes{return m,"",nil,ErrA2AInput};text=append(text,"[Attached "+kind+"]")
             }else if strings.HasPrefix(kind,"text/")||kind=="application/json"{data,err:=base64.StdEncoding.DecodeString(value);if err!=nil||!utf8.Valid(data){return m,"",nil,ErrA2AInput};text=append(text,string(data))
             }else{return m,"",nil,ErrA2AContent}
         }
@@ -53,6 +48,3 @@ func parseMessage(raw json.RawMessage,media map[string]bool)(Message,string,*Dis
     if dispatch!=nil{delete(m.Metadata,"a2x.dispatchContext");if len(m.Metadata)==0{m.Metadata=nil}}
     return m,joined,dispatch,nil
 }
-
-// ValidMedia checks the bounded inline format; it never reads files or URLs.
-func ValidMedia(kind,value string)bool{return validMedia(kind,value)}

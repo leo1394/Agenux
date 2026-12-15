@@ -9,7 +9,7 @@ import (
 func OfflineBinding(p Profile,principal,sid,project,native string)(json.RawMessage,error){
     if !identity.ValidPrincipalID(principal)||!identity.ValidPrincipalID(sid)||project!=""&&!identity.ValidPrincipalID(project){return nil,ErrBinding}
     hash,err:=ProfileFingerprint(p);if err!=nil{return nil,err}
-    if p.Type=="pi"&&native!="pi.jsonl"||p.Type=="opencode"&&!nativeID.MatchString(native){return nil,ErrNative}
+    if !Lookup(p.Type).Imports||!Lookup(p.Type).ValidID(native){return nil,ErrNative}
     return json.Marshal(binding{Version:1,Principal:principal,Session:sid,ProjectID:project,Profile:hash,Type:p.Type,State:"ready",NativeID:native})
 }
 func VerifyOfflineBinding(p Profile,data json.RawMessage,principal,sid,project string)(string,error){
