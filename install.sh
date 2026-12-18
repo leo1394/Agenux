@@ -2,7 +2,8 @@
 set -euo pipefail
 
 usage() { echo 'Usage: install.sh [--prefix DIR] [--version X.Y.Z]'; }
-fail() {
+fail()
+{
   echo "agenux: $*" >&2
   exit 1
 }
@@ -58,7 +59,8 @@ asset="agenux_${version}_linux_${arch}.tar.gz"
 base="${repo}/releases/download/v${version}"
 work=$(mktemp -d)
 stage=
-cleanup() {
+cleanup()
+{
   rm -rf -- "${work}"
   if [[ -n ${stage} ]]; then rm -rf -- "${stage}"; fi
 }

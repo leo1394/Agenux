@@ -14,6 +14,7 @@ var ErrDuplicate=errors.New("connection already admitted")
 // Connections owns the peer lifetime. The service stops admission before
 // waiting for handlers so they can still finish business-layer cleanup.
 type Connections struct{
+    Limit int // optional lower deployment limit, fixed before the first Accept
     mu sync.Mutex
     active map[*net.UnixConn]bool
     wg sync.WaitGroup
@@ -25,7 +26,7 @@ func(c *Connections)Accept(peer *net.UnixConn)(func(),error){
     c.mu.Lock();defer c.mu.Unlock()
     if c.closed{peer.Close();return nil,net.ErrClosed}
     if c.active[peer]{return nil,ErrDuplicate}
-    if len(c.active)>=MaxConnections{peer.Close();return nil,ErrCapacity}
+    if len(c.active)>=MaxConnections||c.Limit>0&&len(c.active)>=c.Limit{peer.Close();return nil,ErrCapacity}
     if c.active==nil{c.active=map[*net.UnixConn]bool{}}
     c.active[peer]=true
     c.wg.Add(1)

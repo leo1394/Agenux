@@ -80,7 +80,8 @@ func(m managementReader)inspect(name string)(serviceInspection,error){
     base,unit,label,err:=m.paths(name);if err!=nil{return row,err}
     if err=trustedServiceFile(unit,m.owner);err!=nil{return row,err}
     c,err:=readDiscoveryConfig(filepath.Join(base,"config.json"),m.owner);if err!=nil{return row,err}
-    agent,transport:=c.Agent,c.Transport;if agent==""{agent="pi"};if transport==""{transport="subsystem"}
+    if c.systemName!=name{return row,errors.New("system instance name mismatch")}
+    agent,transport:=c.Agent,c.Transport
     if !identifier.MatchString(agent)||(transport!="subsystem"&&transport!="stdio"){return row,errors.New("invalid service configuration")}
     row.Agent=&agent;row.Transport=&transport;row.MFA=&c.MFA
     boot,err:=m.boot(label);if err!=nil{return row,err};row.Boot=&boot
@@ -128,7 +129,8 @@ func(m managementReader)status(name string,out io.Writer)error{
     fmt.Fprintln(out,"State: "+state)
     if installed{boot,e:=m.boot(label);if e!=nil{return e};text:="disabled";if boot{text="enabled"};fmt.Fprintln(out,"Start at boot: "+text)}
     c,err:=readDiscoveryConfig(filepath.Join(base,"config.json"),m.owner);if os.IsNotExist(err){return nil};if err!=nil{return err}
-    transport,agent:=c.Transport,c.Agent;if transport==""{transport="subsystem"};if agent==""{agent="pi"}
+    if c.systemName!=name{return errors.New("system instance name mismatch")}
+    transport,agent:=c.Transport,c.Agent
     if !identifier.MatchString(agent)||(transport!="subsystem"&&transport!="stdio"){return errors.New("invalid service configuration")}
     fmt.Fprintln(out,"Transport: "+transport)
     fmt.Fprintln(out,"Service user: "+inspectionString(&c.ServiceUser))

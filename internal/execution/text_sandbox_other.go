@@ -9,6 +9,9 @@ import (
 )
 
 func(rt TextRuntime)checkHeadless()error{return checkSandbox()}
+type workerPool struct{}
+func newWorkerPool(TextRuntime)*workerPool{return nil}
+func(*workerPool)close(){}
 func(rt TextRuntime)validateCodex()error{return checkSandbox()}
 func CodexWorker(model string)error{return checkSandbox()}
 func checkSandbox()error{return errors.New("consumer CLI sandbox requires Linux bubblewrap")}

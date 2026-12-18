@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1380" height="1270" viewBox="0 0 1380 1270" xml:lang="en" role="img" aria-labelledby="title desc">
+<title id="title">Agenux architecture before and after</title><desc id="desc">New deployments keep A2X slots per connection and multiplex HTTPS work. Each channel is configured independently.</desc>
+<g font-family="Arial, Helvetica, PingFang SC, Microsoft YaHei, sans-serif">
+<rect x="0" y="0" width="1380" height="1270" rx="0" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="36" y="53" font-size="35" font-weight="700" fill="#172f4e" text-anchor="start">Agenux architecture before and after</text>
+<text x="36" y="91" font-size="20" font-weight="500" fill="#435c79" text-anchor="start">New deployments keep A2X slots per connection and multiplex HTTPS work. Each channel is configured independently.</text>
+<rect x="30" y="120" width="1320" height="514" rx="14" fill="#f7f9fc" stroke="#c6d3e2" stroke-width="1.5"/>
+<text x="122" y="156" font-size="20" font-weight="700" fill="#435c79" text-anchor="middle">Layer</text>
+<rect x="224" y="124" width="554" height="52" rx="10" fill="#344f70" stroke="none" stroke-width="1.5"/>
+<text x="244" y="158" font-size="23" font-weight="700" fill="#fff" text-anchor="start">Before · Fixed slot ownership</text>
+<text x="125" y="230" font-size="19" font-weight="700" fill="#172f4e" text-anchor="middle">OpenSSH / A2X</text>
+<g id="BEFORE_0">
+<rect x="224" y="182" width="554" height="84" rx="8" fill="#fff" stroke="#d7e0eb" stroke-width="1"/>
+<text x="242" y="215" font-size="21" font-weight="700" fill="#435c79" text-anchor="start">One slot per connection</text>
+<text x="242" y="244" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Idle connections hold their slots until disconnect.</text>
+</g>
+<text x="125" y="320" font-size="19" font-weight="700" fill="#172f4e" text-anchor="middle">HTTPS</text>
+<g id="BEFORE_1">
+<rect x="224" y="272" width="554" height="84" rx="8" fill="#fff" stroke="#d7e0eb" stroke-width="1"/>
+<text x="242" y="305" font-size="21" font-weight="700" fill="#435c79" text-anchor="start">One slot per turn</text>
+<text x="242" y="334" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">At capacity, new requests receive HTTP 429.</text>
+</g>
+<text x="125" y="410" font-size="19" font-weight="700" fill="#172f4e" text-anchor="middle">Tool calls</text>
+<g id="BEFORE_2">
+<rect x="224" y="362" width="554" height="84" rx="8" fill="#fff" stroke="#d7e0eb" stroke-width="1"/>
+<text x="242" y="395" font-size="21" font-weight="700" fill="#435c79" text-anchor="start">Reserve capacity during waits</text>
+<text x="242" y="424" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Host approval and tool execution occupy the slot.</text>
+</g>
+<text x="125" y="500" font-size="19" font-weight="700" fill="#172f4e" text-anchor="middle">App sessions</text>
+<g id="BEFORE_3">
+<rect x="224" y="452" width="554" height="84" rx="8" fill="#fff" stroke="#d7e0eb" stroke-width="1"/>
+<text x="242" y="485" font-size="21" font-weight="700" fill="#435c79" text-anchor="start">JSON session files</text>
+<text x="242" y="514" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Poll files for changes and stream new events over SSE.</text>
+</g>
+<text x="125" y="590" font-size="19" font-weight="700" fill="#172f4e" text-anchor="middle">Access &amp; metrics</text>
+<g id="BEFORE_4">
+<rect x="224" y="542" width="554" height="84" rx="8" fill="#fff" stroke="#d7e0eb" stroke-width="1"/>
+<text x="242" y="575" font-size="21" font-weight="700" fill="#435c79" text-anchor="start">Check access on entry and during execution</text>
+<text x="242" y="604" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Console manages grants. Redis stores anti-replay state.</text>
+</g>
+<rect x="792" y="124" width="554" height="52" rx="10" fill="#086c65" stroke="none" stroke-width="1.5"/>
+<text x="812" y="158" font-size="23" font-weight="700" fill="#fff" text-anchor="start">After · Deployment defaults</text>
+<g id="AFTER_0">
+<rect x="792" y="182" width="554" height="84" rx="8" fill="#e7f7f4" stroke="#b6e3da" stroke-width="1"/>
+<text x="810" y="215" font-size="21" font-weight="700" fill="#06685f" text-anchor="start">Keep one slot per connection</text>
+<text x="810" y="244" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Release on disconnect. Multiplexing remains available.</text>
+</g>
+<g id="AFTER_1">
+<rect x="792" y="272" width="554" height="84" rx="8" fill="#e7f7f4" stroke="#b6e3da" stroke-width="1"/>
+<text x="810" y="305" font-size="21" font-weight="700" fill="#06685f" text-anchor="start">Multiplex by default</text>
+<text x="810" y="334" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">The broker runs work queued by tenant, app and user.</text>
+</g>
+<g id="AFTER_2">
+<rect x="792" y="362" width="554" height="84" rx="8" fill="#e7f7f4" stroke="#b6e3da" stroke-width="1"/>
+<text x="810" y="395" font-size="21" font-weight="700" fill="#06685f" text-anchor="start">Resumable steps yield capacity</text>
+<text x="810" y="424" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Release during MCP waits. Requeue on a saved receipt.</text>
+</g>
+<g id="AFTER_3">
+<rect x="792" y="452" width="554" height="84" rx="8" fill="#e7f7f4" stroke="#b6e3da" stroke-width="1"/>
+<text x="810" y="485" font-size="21" font-weight="700" fill="#06685f" text-anchor="start">SQLite WAL and event notifications</text>
+<text x="810" y="514" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Commit messages, quotas and events. Resume by cursor.</text>
+</g>
+<g id="AFTER_4">
+<rect x="792" y="542" width="554" height="84" rx="8" fill="#e7f7f4" stroke="#b6e3da" stroke-width="1"/>
+<text x="810" y="575" font-size="21" font-weight="700" fill="#06685f" text-anchor="start">Recheck queued and suspended work</text>
+<text x="810" y="604" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Stop revoked work. Track queue, run and wait times.</text>
+</g>
+<text x="34" y="685" font-size="26" font-weight="700" fill="#172f4e" text-anchor="start">One HTTPS slot · Can B run while A waits for MCP?</text>
+<text x="1344" y="683" font-size="16" font-weight="500" fill="#536980" text-anchor="end">Illustrative timing</text>
+<path d="M242 725H1333" fill="none" stroke="#90a4bb" stroke-width="1.5" stroke-linejoin="round"/>
+<path fill="#90a4bb" d="M1340 725l-10 -5v10Z"/>
+<text x="466" y="717" font-size="16" font-weight="600" fill="#435c79" text-anchor="middle">A calls tool</text>
+<path d="M466 726V878" stroke="#88a2bc" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="466" cy="725" r="4" fill="#526c87"/>
+<text x="695" y="717" font-size="16" font-weight="600" fill="#435c79" text-anchor="middle">B arrives</text>
+<path d="M695 726V878" stroke="#88a2bc" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="695" cy="725" r="4" fill="#526c87"/>
+<text x="1080" y="717" font-size="16" font-weight="600" fill="#435c79" text-anchor="middle">Tool replies to A</text>
+<path d="M1080 726V878" stroke="#88a2bc" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="1080" cy="725" r="4" fill="#526c87"/>
+<text x="34" y="768" font-size="20" font-weight="700" fill="#435c79" text-anchor="start">Before</text>
+<text x="34" y="792" font-size="16" font-weight="500" fill="#536980" text-anchor="start">Full turn</text>
+<rect x="242" y="746" width="221" height="52" rx="7" fill="#285fa7" stroke="none" stroke-width="1.5"/>
+<text x="352.5" y="779" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">A runs</text>
+<rect x="1083" y="746" width="259" height="52" rx="7" fill="#285fa7" stroke="none" stroke-width="1.5"/>
+<text x="1212.5" y="779" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">A continues</text>
+<text x="34" y="838" font-size="20" font-weight="700" fill="#06685f" text-anchor="start">After</text>
+<text x="34" y="862" font-size="16" font-weight="500" fill="#536980" text-anchor="start">Resumable step</text>
+<rect x="242" y="816" width="221" height="52" rx="7" fill="#285fa7" stroke="none" stroke-width="1.5"/>
+<text x="352.5" y="849" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">A runs</text>
+<rect x="1083" y="816" width="259" height="52" rx="7" fill="#285fa7" stroke="none" stroke-width="1.5"/>
+<text x="1212.5" y="849" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">A resumes</text>
+<rect x="469" y="746" width="608" height="52" rx="7" fill="#ffebcb" stroke="none" stroke-width="1.5"/>
+<text x="773" y="779" font-size="19" font-weight="700" fill="#96510d" text-anchor="middle">A holds the slot · B receives 429</text>
+<rect x="469" y="816" width="223" height="52" rx="7" fill="#e3ebf4" stroke="none" stroke-width="1.5"/>
+<text x="580.5" y="849" font-size="19" font-weight="700" fill="#435c79" text-anchor="middle">Slot released</text>
+<rect x="698" y="816" width="376" height="52" rx="7" fill="#06746b" stroke="none" stroke-width="1.5"/>
+<text x="886" y="849" font-size="19" font-weight="700" fill="#fff" text-anchor="middle">B runs and finishes</text>
+<text x="34" y="926" font-size="26" font-weight="700" fill="#172f4e" text-anchor="start">How do A and B keep separate LLM contexts on the same slot?</text>
+<text x="35" y="962" font-size="19" font-weight="500" fill="#435c79" text-anchor="start">A slot tracks capacity. History follows the owner and session ID. Authorized connections to the same session share its history.</text>
+<g id="ISOLATION_0">
+<rect x="30" y="986" width="420" height="161" rx="12" fill="#eff5ff" stroke="#b1cbe9" stroke-width="1.5"/>
+<text x="50" y="1023" font-size="22" font-weight="700" fill="#175ca7" text-anchor="start">1 · A suspends</text>
+<text x="50" y="1058" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Close A’s sandbox and release the slot.</text>
+<text x="50" y="1088" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Use a per-turn AES-GCM key. Bind the</text>
+<text x="50" y="1118" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">state to session, message, grant and step.</text>
+</g>
+<path d="M454 1067H470" fill="none" stroke="#627e9e" stroke-width="2.5" stroke-linejoin="round"/>
+<path fill="#627e9e" d="M476 1067l-9 -5v10Z"/>
+<g id="ISOLATION_1">
+<rect x="480" y="986" width="420" height="161" rx="12" fill="#e7f7f4" stroke="#9fd9cc" stroke-width="1.5"/>
+<text x="500" y="1023" font-size="22" font-weight="700" fill="#06685f" text-anchor="start">2 · B runs</text>
+<text x="500" y="1058" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Load history by B’s owner and session ID.</text>
+<text x="500" y="1088" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Build the model request from B’s history</text>
+<text x="500" y="1118" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">and input. Run it in a fresh sandbox.</text>
+</g>
+<path d="M904 1067H920" fill="none" stroke="#627e9e" stroke-width="2.5" stroke-linejoin="round"/>
+<path fill="#627e9e" d="M926 1067l-9 -5v10Z"/>
+<g id="ISOLATION_2">
+<rect x="930" y="986" width="420" height="161" rx="12" fill="#eff5ff" stroke="#b1cbe9" stroke-width="1.5"/>
+<text x="950" y="1023" font-size="22" font-weight="700" fill="#175ca7" text-anchor="start">3 · A resumes</text>
+<text x="950" y="1058" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Match A’s message, call ID and ticket.</text>
+<text x="950" y="1088" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Save the receipt and requeue A. Restore</text>
+<text x="950" y="1118" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">A’s history and state in a fresh sandbox.</text>
+</g>
+<rect x="30" y="1168" width="1320" height="76" rx="10" fill="#fff5e4" stroke="#eac88d" stroke-width="1.5"/>
+<text x="51" y="1200" font-size="19" font-weight="700" fill="#96510d" text-anchor="start">If a check fails</text>
+<text x="220" y="1200" font-size="18" font-weight="500" fill="#172f4e" text-anchor="start">Reject mismatched receipts. Stop recovery if access expires, decryption fails or the runtime version changes.</text>
+<text x="220" y="1228" font-size="17" font-weight="500" fill="#435c79" text-anchor="start">The per-turn key lives only in process memory. A restart prevents automatic recovery.</text>
+</g>
+</svg>

@@ -10,6 +10,7 @@ import (
 )
 func TestSSHFileJournalSurvivesRestartAndPreservesMode(t *testing.T){
     dir:=t.TempDir();os.Chmod(dir,0700);path:=filepath.Join(dir,"sshd_config");os.WriteFile(path,[]byte("old\n"),0640)
+    if err:=os.Chmod(path,0640);err!=nil{t.Fatal(err)}
     file,err:=openSSHFile(path,uint32(os.Getuid()));if err!=nil{t.Fatal(err)}
     if other,e:=openSSHFile(path,uint32(os.Getuid()));e==nil{other.Close();t.Fatal("concurrent installer admitted")}
     if err=file.Prepare([]byte("new\n"));err!=nil{t.Fatal(err)}

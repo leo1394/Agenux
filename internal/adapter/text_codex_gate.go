@@ -1,6 +1,7 @@
 package adapter
 
 import (
+    "agenux-cli/internal/consumerstats"
     "bufio"
     "bytes"
     "context"
@@ -29,8 +30,25 @@ func CodexHostGate(ctx context.Context,model string,history []byte,transport htt
         var payload struct{Model string;Stream bool}
         if json.NewDecoder(http.MaxBytesReader(w,r.Body,8<<20)).Decode(&payload)!=nil||payload.Model!=model||!payload.Stream||!used.CompareAndSwap(false,true){w.WriteHeader(400);return}
         if tools!=nil{
-            data,e:=codexFunctions(ctx,model,history,transport,r.Header.Get("Authorization"),tools)
-            if e!=nil{w.WriteHeader(502);return}
+            turn,cancel:=context.WithCancel(ctx)
+            defer cancel()
+            stop:=context.AfterFunc(r.Context(),cancel)
+            defer stop()
+            data,e:=codexFunctions(turn,model,history,transport,r.Header.Get("Authorization"),tools)
+            if e==ErrSuspended{
+                if step:=Continuation(tools);step!=nil&&len(step.Payload)>0{
+                    if stop,ok:=tools.(interface{StopSandbox()});ok{stop.StopSandbox()}
+                }
+                w.WriteHeader(503)
+                return
+            }
+            if e!=nil{
+                // The CLI only sees a gateway failure. Preserve its cause on
+                // the trusted turn, never in an HTTP response or CLI output.
+                if sink,ok:=tools.(interface{HostFailure(error)});ok{sink.HostFailure(e)}
+                w.WriteHeader(502)
+                return
+            }
             w.Header().Set("Content-Type","text/event-stream")
             w.Write(data)
             return
@@ -44,6 +62,7 @@ func CodexHostGate(ctx context.Context,model string,history []byte,transport htt
         req.Header.Set("Content-Type","application/json")
         req.Header.Set("Accept","text/event-stream")
         req.Header.Set("Authorization",r.Header.Get("Authorization"))
+        consumerstats.Request(ctx)
         resp,err:=transport.RoundTrip(req)
         if err!=nil{log.Print("event=codex-upstream-unavailable");w.WriteHeader(502);return}
         defer resp.Body.Close()
@@ -56,6 +75,8 @@ func CodexHostGate(ctx context.Context,model string,history []byte,transport htt
         for scan.Scan(){
             line:=scan.Text()
             if strings.HasPrefix(line,"data:"){
+                if strings.Contains(line,"response.output_text.delta"){consumerstats.FirstToken(ctx)}
+                if strings.Contains(line,"response.completed"){consumerstats.Usage(ctx,[]byte(strings.TrimSpace(line[5:])))}
                 if !safeCodexEvent(strings.TrimSpace(line[5:])){log.Print("event=codex-event-refused");return}
             }else if line!=""&&!strings.HasPrefix(line,"event:"){continue}
             if _,err=io.WriteString(w,line+"\n");err!=nil{return}
@@ -82,6 +103,16 @@ func safeCodexEvent(data string)bool{
     return false
 }
 
+// The isolated CLI has no model cache. Only tolerate the two known startup
+// diagnostics. A completed turn and a final assistant message are still required.
+func codexStartupNotice(message string)bool{
+    if strings.HasPrefix(message,"Code Mode is unavailable because failed to spawn code-mode host "){return true}
+    model,ok:=strings.CutPrefix(message,"Model metadata for `")
+    if !ok{return false}
+    model,ok=strings.CutSuffix(model,"` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.")
+    return ok&&ValidAstra(model)
+}
+
 func CodexResult(out io.Reader)(string,error){
     scan:=bufio.NewScanner(io.LimitReader(out,8<<20));scan.Buffer(nil,1<<20)
     done:=false
@@ -94,8 +125,7 @@ func CodexResult(out io.Reader)(string,error){
         case "item.started","item.updated","item.completed":
             switch e.Item.Type{
             case "error":
-                // Standalone text-only bundles deliberately omit the code executor.
-                if !strings.HasPrefix(e.Item.Message,"Code Mode is unavailable because failed to spawn code-mode host "){return "",ErrCodexText}
+                if e.Type!="item.completed"||!codexStartupNotice(e.Item.Message){return "",ErrCodexText}
             case "reasoning":
             case "agent_message":
                 if e.Type=="item.completed"{text=e.Item.Text}

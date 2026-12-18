@@ -33,6 +33,10 @@ type GuestFile struct{
     Data []byte
 }
 
+func codexImage(kind,encoded string)map[string]any{
+    return map[string]any{"type":"input_image","image_url":"data:"+kind+";base64,"+encoded,"detail":"auto"}
+}
+
 // Only the current turn can add bytes. Historical input references are not
 // resolved again, including after expiry, deletion or a change of authority.
 func(d Definition)PrepareInput(turns []session.TextTurn,files []attachment.File)(ModelInput,error){
@@ -71,8 +75,7 @@ func(d Definition)PrepareInput(turns []session.TextTurn,files []attachment.File)
         var part map[string]any
         switch file.MediaType{
         case "image/png","image/jpeg":
-            data:="data:"+file.MediaType+";base64,"+encoded
-            part=map[string]any{"type":"input_image","image_url":data}
+            part=codexImage(file.MediaType,encoded)
         case "application/pdf":
             data:="data:application/pdf;base64,"+encoded
             part=map[string]any{"type":"input_file","filename":"document.pdf","file_data":data}

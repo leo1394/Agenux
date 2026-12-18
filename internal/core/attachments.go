@@ -62,7 +62,7 @@ func(g *TextService)scope(m sessions.Manager,id string,action identity.Action)(s
     if err:=g.check(m,identity.ReadSession);err!=nil{return scope,err}
     if err:=g.check(m,action);err!=nil{return scope,err}
     h,err:=m.Text(g.root,id,action);if err!=nil{return scope,err}
-    row,err:=sessions.ReadText(h.Path());if err!=nil{return scope,sessions.ErrNotFound}
+    row,err:=h.WithDB(g.db).Read();if err!=nil{return scope,sessions.ErrNotFound}
     if action!=identity.ReadAttachment{
         for _,t:=range row.Turns{if t.Status=="running"{return scope,sessions.ErrTextBusy}}
     }

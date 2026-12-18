@@ -28,7 +28,15 @@ var ErrConfig=errors.New("invalid candidate configuration")
 var methods=[]string{"project.list","project.create","project.archive","project.delete","session.list","session.open","session.resume","session.archive","session.rename","session.delete","agent.status"}
 var instanceName=regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-type Config struct{Home string;InstanceID string;InstanceName string;AgentType string;BuildVersion string `json:"-"`}
+type Config struct{
+    Home string
+    InstanceID string
+    InstanceName string
+    AgentType string
+    A2XSlotMode SlotMode `json:",omitempty"`
+    A2XMaxSlots int `json:",omitempty"`
+    BuildVersion string `json:"-"`
+}
 type Server struct{
     bindings *nativeBindings
     grant *nativeSession
@@ -52,6 +60,7 @@ type Server struct{
     mapping string
     mu sync.Mutex
     peers a2x.Connections
+    nativeSlots chan struct{}
     closed bool
     done chan struct{}
     wg sync.WaitGroup
@@ -62,7 +71,7 @@ func OpenCandidate(config Config)(*Server,error){
     return openCore(config)
 }
 func openCore(config Config)(*Server,error){
-    if !filepath.IsAbs(config.Home)||!identity.ValidPrincipalID(config.InstanceID)||!instanceName.MatchString(config.InstanceName){return nil,ErrConfig}
+    if !config.ValidA2XSlots()||!filepath.IsAbs(config.Home)||!identity.ValidPrincipalID(config.InstanceID)||!instanceName.MatchString(config.InstanceName){return nil,ErrConfig}
     if config.BuildVersion==""{config.BuildVersion="dev"}
     state,err:=store.OpenCandidate(config.Home);if err!=nil{return nil,err}
     fail:=func(err error)(*Server,error){state.Close();return nil,err}
@@ -80,7 +89,9 @@ func openCore(config Config)(*Server,error){
     mapping:=filepath.Join(config.Home,"principals.json")
     if _,err=identity.ReadPrincipals(mapping);err!=nil{return fail(ErrConfig)}
     repository,err:=session.New(state,config.InstanceID);if err!=nil{return fail(err)}
-    return &Server{config:config,state:state,mfa:mfa,sessions:repository,mapping:mapping,toolClients:map[string]*clientCalls{},done:make(chan struct{}),revokeInterval:2*time.Second},nil
+    server:=&Server{config:config,state:state,mfa:mfa,sessions:repository,mapping:mapping,toolClients:map[string]*clientCalls{},done:make(chan struct{}),revokeInterval:2*time.Second}
+    server.configureA2XSlots()
+    return server,nil
 }
 
 func (s *Server) Close()error{

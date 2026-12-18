@@ -81,22 +81,37 @@ Use `agenux session new --exclusive` or `janus connect DEVICE --exclusive` to cr
 
 Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo1394/A2X) on the agent host. Use **OpenSSH + A2X** for native terminals and delegated tasks. Use **HTTPS + OAuth** for in-app chat and tool calls without giving users a server account.
 
-![Apps select tools and approve calls through the Host SDK. The HTTPS gateway routes sessions and tool requests to Agenux Core and authorization to Agenux Console.](assets/architecture-en.svg)
+![Agenux architecture showing Janus over OpenSSH/A2X and apps reaching Console and the Consumer Router through HTTPS.](assets/architecture-en.svg)
 
-[View Mermaid source](assets/architecture-en.mmd)
+[Compare slot allocation and tool waits before and after the upgrade](assets/architecture-comparison-en.svg)
+
+**Slot allocation.** Administrators configure each channel independently. The `--exclusive` flag on `agenux session new` controls terminal input only.
+
+| Channel | Setting | Default behavior |
+| --- | --- | --- |
+| OpenSSH / A2X | `Core.A2XSlotMode` | `exclusive` reserves a slot per connection until disconnect |
+| HTTPS via Router | `Limits.HTTPSSlotMode` | `multiplexed` schedules execution steps fairly across tenants, apps and users |
+
+**Session isolation.** A slot represents execution capacity. Each step loads history by owner and session ID. Sessions that reuse a slot keep separate contexts.
+
+**Session storage and monitoring.** For HTTPS application sessions, SQLite WAL stores messages, queue state, checkpoints and tool receipts. SSE resumes event delivery by cursor. Metrics track queue, execution and tool wait times. Storage queries are scoped by owner and session ID. Core rechecks access and message bindings at execution and recovery.
+
+**Tool waits and recovery.** A resumable step closes its sandbox and releases capacity while waiting for MCP. Agenux encrypts its checkpoint with a per-turn key held in memory and binds it to the session, message, grant and execution step. Tool results must match the original message, call ID and ticket. Once the receipt is committed, the task requeues. Agenux checks authorization, runtime version and checkpoint integrity before resuming with the original history and result in a fresh sandbox. A restart discards the key and prevents automatic recovery. Codex currently supports this feature.
 
 **Unified authorization** checks the verified subject, instance, resource owner, operation and expiry. Personal SSH sessions can run as the login account. Delegated tasks require a valid grant and use its fixed execution profile. OAuth users can access only their authorized sessions and attachments. Console limits built-in scopes and allowed extension tools per application. The host must also approve each call.
 
-**Shared Agent Runtime** selects the executable by instance name. All HTTPS application deployments require `Runtime.Instance`. Set it to `codex-main` on the HTTPS service to use the same Codex CLI installation as Janus CLI. Upgrade or roll back once. New terminals and the next application turn use the selected version. Running processes and pinned delegated work keep their current version. Each access path has separate credentials, permissions and history. See [runtime configuration](AGENT-ADAPTERS.md#shared-agent-runtime).
+**Shared Agent Runtime** selects the executable by instance name. Administrators set `Runtime.Instance` on each Consumer. Set it to `codex-main` to use the same Codex CLI installation as Janus CLI. After an upgrade or rollback, new terminals and the next application turn use the selected version. Running processes and pinned delegated work keep their current version. Each access path has separate credentials, permissions and history. See [runtime configuration](AGENT-ADAPTERS.md#shared-agent-runtime).
 
 **Persistent storage** keeps session records, task context, execution events, artifacts and private attachments. Personal sessions are isolated by user, delegated task context by grant, and application sessions by tenant, application and user identity. Private attachments are accessible only within their owning session. `tasks.submit` records the input and dispatch details of each task. To continue an A2A conversation, reuse the `contextId` under the same `grantId`. Agenux includes history from up to eight recent tasks within the input limit. Native conversation recovery after process exit depends on the CLI.
 
-### Eight responsibilities of Agenux Core
+### Agenux Core responsibilities
 
 | Module | Responsibilities |
 | --- | --- |
 | **Transport** | **OpenSSH / A2X** handles instance discovery, connections and reconnection. **HTTPS / OAuth / DPoP** accepts access tokens and device key proofs for messages, attachments and SSE event streams |
 | **Identity and lifecycle** | Maps identities, verifies MFA when required and enforces authorization. Manages instance bindings, session lifecycles, exclusive terminal control, delegated tasks, message deduplication and quotas |
+| **Slot policy selection** | Configures exclusive or multiplexed capacity separately for A2X and HTTPS. Resumable steps requeue after a tool receipt in multiplexed mode |
+| **Session isolation** | Scopes history by identity and session, and matches tool results to messages and calls |
 | **Multimedia Processing** | Checks formats and configured input capabilities. Extracts PDF text, runs OCR or transcribes audio when enabled. Session authorization and storage stay separate |
 | **Shared MCP** | Checks tool catalogs and permissions, routes calls by connection or message, matches results and handles cancellation. The host or an approved extension service runs the tool |
 | **Adapter Registry** | Registers trusted adapters, declares their capabilities, selects an adapter for the instance and request, and rejects unsupported operations |
@@ -130,15 +145,24 @@ The `principal-v1` declaration signals per-user API isolation. Clients check `ca
 
 ### Application access and OAuth
 
-An app needs one HTTPS service URL. The HTTPS gateway acts as a reverse proxy, routing requests by path to two independent services.
+Apps use one HTTPS service URL and create sessions with `{}`. The gateway routes requests by path. The server selects the agent.
 
-| Path | Service and responsibilities |
+| Path | Handler |
 | --- | --- |
-| `/oauth/*` | **Agenux Console** handles anonymous authorization or sign-in, issues, refreshes and revokes OAuth tokens, records audit events and enforces blocks |
-| `/v1/capabilities` | Returns input formats, permissions and limits available to the caller |
-| `/v1/sessions` and its subpaths | The Agenux resource server verifies tokens, DPoP proofs of device key possession and scopes. It manages sessions, messages, private attachments, tool calls and SSE event streams |
+| `/oauth/*` | Console handles sign-in, anonymous access, token issuance, refresh and revocation |
+| `/v1/capabilities` | The Router returns capabilities shared by all eligible services |
+| `/v1/sessions` | The Router assigns new sessions and combines session lists for the caller |
+| `/v1/sessions/{sid}/…` | The Router sends messages, attachments, tool calls and SSE requests to the original Consumer |
 
-Agenux verifies the DPoP signature and request binding locally. For each proof it calls Agenux Console once over a private channel to check the token, key binding and replay status. Only Console connects to Redis. Ongoing streams use token introspection to recheck access without consuming the proof again.
+**Setup and scaling**
+
+1. Run `agenux consumer init` and fill in [gateway.json](cmd/agenux/gateway.example.json) and [resource.json](cmd/agenux/resource.example.json). Each Consumer binds to one agent instance and has its own SQLite WAL state directory.
+2. Set comma-separated `Tags` on the service and assign `AgentTags` to the app in Console. A service needs at least one matching tag to qualify.
+3. Run `agenux consumer start` to start the Router and one Consumer by default. Increase `Replicas` and restart to add capacity. Existing sessions stay on their original service.
+
+When launching processes separately, set `Route` on each Consumer. For direct access, use `agenux consumer serve --config FILE` with `"RouterEnabled":false` and omit `Route`.
+
+**Request verification.** In routed mode, the Router verifies the DPoP signature and request binding. For each proof, it calls Console once over a private channel to check the token, device key and replay status. Consumers redeem single-use tickets for authorization. SSE streams recheck access through token introspection. Only Console connects to Redis.
 
 When upgrading, deploy Console first. Remove `RedisSocket`, `RedisUser` and `RedisPassword` from the Agenux resource configuration. Keep the private connection settings. Drain all old HTTPS resource workers and wait at least 66 seconds before routing traffic to the new workers. This prevents reuse of proofs across the two stores.
 
@@ -148,65 +172,72 @@ The client ID identifies the application. The token identifies the user. Agenux 
 
 **Availability.** The restricted gateway for managed Codex currently supports HTTPS tool calls. Check `client_tools` on `/v1/capabilities` before sending a catalog with a message. SSE signals a pending call. The bound device claims it, asks for approval and returns the result. Built-ins and extensions are independent. When enabled, built-in file edits target the selected workspace and shell commands run in a temporary copy.
 
+**Workspace search.** `builtin/workspace_search` requires `workspace:read` and a literal `query`. The optional relative directory `path` defaults to `.`. A successful page with `truncated: true` is incomplete, even when `files` is empty. To continue, send the same query and path with the returned `nextCursor` unchanged as `cursor`. If no usable cursor or tool budget remains, report the partial results. Search errors stop the turn. SSE distinguishes host approval failure (`[search_approval_denied]`) from explicit user refusal (`[search_user_denied]`).
+
+**Host app automation.** Enable only the UI tools the host implements. Console grants scopes for the application. The host discovers windows, controls and actions at runtime, checks each request and executes approved actions locally. UI tools are independent of workspace and shell access.
+
+| Granted scope | Reserved tools on `server=builtin` | Purpose |
+| --- | --- | --- |
+| `app:inspect` | `app_inspect`, `app_wait` | Inspect controls or wait for a UI state |
+| `app:execute` | `app_execute` | Perform a host-approved action |
+| `app:snapshot` | `app_snapshot` | Request a snapshot from the host |
+
+Use the existing `client_tools` flag and require both `mcp:discover` and `mcp:invoke`. Include a UI tool in the message’s `tool_binding` only when the token grants its exact scope. Without UI grants, omit these tools and keep existing extensions unchanged. Extensions cannot use the built-in server or reserved tool names.
+
+**Tool grants.** Anonymous requests for tools must include both MCP scopes and an explicit `mcp_tools` catalog of up to 48 keys, for example `["builtin/app_inspect","guard/guard_usage"]`. Submit the catalog again on refresh. Validate `scope` and the complete `mcp_access` decision before binding any tool. Refresh cannot increase access. Omit `tool_binding` and `Agenux-Tools` when no tools were granted.
+
+Agenux checks the private Console decision by name, including tools sharing a scope. A grant for `app_inspect` alone excludes `app_wait`. An unauthorized entry rejects the entire catalog with HTTP 403 before execution. Never automatically resubmit a message. Private authorization requires an explicit `mcp_tools` array, including `[]` for chat only.
+
+**Intent checks for host actions.** A tool claim can include `intent` with `version` 1, `decision` (`allow`, `ask` or `deny`), `message_id` and `call_id`. Before acting, reclaim the same ticket and verify the IDs, decision, arguments and expiry. The host enforces its own approval policy and current target state. A missing decision provides no automatic approval. Honor denials. Screenshots, shell commands and deletion stay under local approval.
+
+The Codex gateway uses a separate, potentially billable request to the configured model with tools disabled. It sends the operation type, the current user text and up to three recent user messages from the same session, grant and device within ten minutes. Assistant output, tool results and attachments cannot supply permission. The server checks the proposed target separately. Ambiguity, missing evidence, invalid responses and a 12-second review timeout lead to `ask`.
+
+For Guard, check the current binding with `guard_status` or `guard_services`. Before `guard_start`, refresh `guard_services` and match the protected selection exactly. A draft selection via `app_execute` requires a unique enabled control marked `intentEligible: true` and a matching option from the latest inspection. Approving a draft selection does not approve saving or granting access. File edits require explicit paths and content. A patch also requires a matching hash from a current-turn read.
+
+**Application snapshots.** The host asks for native approval on each `app_snapshot` call and redacts sensitive controls before capture. It can return plain text or a JSON string in `result.text` with a string `summary` and an optional `imageJPEG`. Use standard Base64 without a data URL prefix or line breaks. The decoded JPEG must fit within 960 × 960 pixels and 800 KiB. With an image, `result.text` can contain up to 1152 KiB of UTF-8 data. Summaries, text-only results and other tools retain the 32 KiB limit. Allow a 1536 KiB HTTP body on the gateway’s `/v1/sessions/{id}/tool-calls/{call}/result` route.
+
+For an authorized `builtin/app_snapshot`, Agenux sends the summary as untrusted text and the validated image as `input_image` in the same tool result. An invalid image stops the turn. The image stays out of the user message, attachment store and session history.
+
 **Multimedia input is optional.** Applications start with text chat. When the application, token and runtime allow attachments, upload a file to the current session and send its ID with the message. Only explicitly referenced files reach the model. Pi, OpenCode and Codex CLI accept text files, JSON, PNG, JPEG, PDF and WAV with the appropriate configuration. The other CLIs accept text and JSON, with optional OCR for images, text extraction for PDFs and transcription for WAV. Check `input_modes` for native input, text extraction, OCR or speech transcription. Responses remain text. See [supported formats and limits](AGENT-ADAPTERS.md#application-attachments).
-
-<details>
-<summary>Earlier OpenSSH / A2X architecture</summary>
-
-![Earlier Agenux and Janus Confidential CLI architecture](assets/architecture-en.png)
-
-</details>
-
-<!--
-```mermaid
-flowchart TD
-    CLI["Janus Confidential CLI"] --&gt; Local["Janus Confidential local connection service"]
-    Super["Super Agent"] --&gt; Local
-    Local --&gt; Bind["Identify user identity or delegation"]
-    Local --&gt; Conn["Hold SSH master connection and MFA-authenticated A2X session"]
-    Bind --&gt; Agenux["Agenux (A2X) service"]
-    Conn --&gt; Agenux
-    Agenux --&gt; Auth["Authentication (MFA) and authorization"]
-    Agenux --&gt; Task["A2A task service"]
-    Agenux --&gt; Terminal["Native terminal service"]
-    Task --&gt; Pi["Pi"]
-    Task --&gt; OpenCode["OpenCode"]
-    Task --&gt; Codex["Codex CLI"]
-    Task --&gt; Claude["Claude Code"]
-    Task -.-> Adapter["Future adapters"]
-```
--->
 
 ## Commands
 
-Except for `instances` and `consumer serve`, use `agenux [--instance NAME] COMMAND`.
-
-Omit `--instance` to select the `default` instance.
+Use `agenux --help` to list commands and `agenux COMMAND --help` for details. To select an instance, put `--instance NAME` before the command. The default instance is `default`.
 
 | Command | Purpose |
 | --- | --- |
-| `agenux instances [--json]` | List registered instances, including stopped ones |
+| `agenux instances [--json]` | List system instances, including stopped ones |
+| `agenux instances --json --accessible` | Discover instances accessible to the current account |
+| `agenux instances --user [--json]` | List the current account's [Linux user instances](USER-INSTANCES.md) |
+| `agenux session new [--exclusive]` | Create and connect to a terminal session |
+| `agenux session list` | List sessions for the selected instance |
+| `agenux session attach ID [--control]` | Attach to a session and optionally request input control |
+| `agenux session stop ID` | End a session |
 | `agenux runtime install [-r FILE]` | Install agent dependencies and register skills from the manifest (latest Pi by default) |
 | `agenux runtime install --agent TYPE --dest PATH [--version VERSION]` | Install a non-Pi runtime at a new absolute path for a system deployment |
 | `agenux runtime status` | Show automatic upgrade policy, current, previous and in-use releases |
 | `agenux runtime auto on\|off` | Enable or pause automatic upgrades for this system instance |
 | `agenux runtime upgrade [--check] [--version VERSION] [-r FILE]` | Upgrade now. Use `--check` to verify only and `-r` for Pi requirements |
 | `agenux runtime rollback` | Use the previous runtime revision for future starts |
-| `agenux agent [-- ARGS...]` | Open the instance’s native agent to configure a provider or sign in |
-| `agenux service start [--type subsystem\|stdio] [--agent TYPE] [--mfa]` | Start a registered service and enable it at boot. Registration or updates via flags require the legacy runtime |
+| `agenux agent [--] [ARGS...]` | Open the instance’s native agent to configure a provider or sign in |
+| `agenux agent --version` | Show the native agent’s version if its CLI supports this flag |
+| `agenux service start` | Start the registered service and enable it at boot |
 | `agenux service stop` | Stop temporarily and preserve the boot setting |
 | `agenux service stop --forever` | Stop and disable startup at boot |
 | `agenux service restart` | Restart with saved settings and retain the MFA configuration and key |
 | `agenux service status` | Show service state, agent type, transport, boot and MFA settings |
 | `agenux service logs [--follow]` | Read logs or follow new entries with `--follow` |
-| `agenux service uninstall` | Legacy runtime only. Remove the service and its SSH registration, preserving data |
+| `agenux installation preflight\|apply\|recover\|rollback --plan FILE` | Manage a system installation with a pinned plan |
 | `agenux mfa enroll` | Enroll and verify MFA, preserving any existing key |
 | `agenux mfa status` | Show MFA enrollment and enablement without revealing the key |
 | `agenux mfa rotate` | Replace the MFA key after confirmation and verification |
-| `agenux consumer serve --config FILE` | Start the HTTPS chat resource server. Configure a separate OAuth issuer for login and token lifecycle. |
-| `agenux version` / `agenux --version` | Show the CLI version, release date and repository URL |
+| `agenux consumer init [--config FILE]` | Create private gateway and service templates without overwriting existing files. |
+| `agenux consumer start [--config FILE]` | Start the Router and its Consumers in the foreground. |
+| `agenux consumer router --config FILE` | Start the shared entry point for one or more Consumers. |
+| `agenux consumer serve --config FILE` | Start one Consumer behind the Router by default. Configure a separate OAuth issuer for login and token lifecycle. |
+| `agenux version` / `agenux --version` / `agenux -v` | Show the CLI version, release date and repository URL |
 | `agenux upgrade` | Upgrade the CLI using its owning Homebrew formula or standalone Linux installer |
-| `agenux help` | Show CLI help |
+| `agenux help [command]` | Show CLI help or open a command page, e.g. `agenux help consumer` or `agenux consumer --help`. |
 
 **Automatic upgrades are enabled by default for production instances.** Deploy the updated service and broker first. Each supervisor checks about one minute after startup and every six hours thereafter. A release must pass integrity and compatibility checks before activation. Running terminals and pinned tasks retain their versions. Major semantic version changes require offline migration.
 
@@ -221,18 +252,14 @@ agenux runtime install
 agenux agent
 ```
 
-In Pi, use `/login` and `/model` to configure the provider. Then register and start
-the system service on macOS or Ubuntu:
+Use `/login` and `/model` in Pi. System registration requires an administrator-owned installation plan. Run preflight before applying it. To start an already registered instance, use the following commands.
 
 ```sh
-sudo agenux service start --type subsystem
+sudo agenux service start
 sudo agenux service status
 ```
 
-This preserves existing instance data and user bindings. Add `--mfa` to enable MFA. First
-installation defaults to Pi. OpenSSH must already be installed and enabled.
-Ubuntu also needs `systemd` and `acl`. See service commands (internal documentation)
-for lifecycle, MFA, named instances and deployment options.
+OpenSSH must be enabled. Ubuntu also requires `systemd` and `acl`.
 
 `runtime install -r requirements.txt` installs the requested Agent dependencies and
 registers `skill ./skills/NAME` entries. It does not register or start a service.
@@ -253,9 +280,7 @@ task.delta and the final result. clientTool.call goes back to that client.
 Disconnecting stops an in-flight Pi turn. Completed Pi history persists on
 disk and can be resumed. Resumption does not replay partial output.
 
-The tested Bun version is 1.4.3 (Darwin arm64). Use a deployment-local Bun
-when the runner has an older system installation. `service start --bun PATH`
-saves the selected Bun executable for subsequent managed starts.
+The tested Bun version is 1.4.3 (Darwin arm64). Configure the executable in the managed runtime.
 A2X carries A2A v0.3 text messages over the authenticated SSH connection.
 After initialize and any required auth.verify, agent.info returns execution
 OS and capabilities; agent.status reports active RPC turns and open terminals.
@@ -267,6 +292,7 @@ An already running old service retains its listener until migrated.
 tests/provider-fixture.mjs is an isolated loopback model fixture for transport
 regression tests. Its responses are deterministic and exercise real Pi tool
 dispatch. It does not verify production provider authorization or reasoning.
+
 ### Native interactive terminal and optional MFA
 
 Interactive Janus connections attach to a server-side PTY running the installed
@@ -279,14 +305,12 @@ For a password plus a second factor, configure the SSH account for password
 authentication. After SSH, Agenux independently enforces MFA on each new A2X
 connection, including connections using an existing SSH master. Run
 `sudo agenux mfa enroll` in a private terminal. Bind the setup
-key and enter a code to verify it, then run `sudo agenux service start --mfa`.
-Changing MFA through start restarts a running service and saves the setting. Restarting never generates a new key.
+key and enter a code to verify it. Starting or restarting a registered instance preserves MFA.
 
 `mfa enroll` preserves an existing key. Only `mfa rotate` explicitly replaces it,
 after confirmation and verification of the replacement authenticator. The state
 directory remains service-owned with mode `0700`; the key uses mode `0400`.
-Starting without `--mfa` disables MFA and retains the key. App-level MFA guards Agenux; SSH shell access
-remains controlled by OpenSSH.
+OpenSSH controls shell access separately.
 
 ### Delegated background tasks
 
@@ -344,23 +368,6 @@ normal lists; history and files remain intact. Projects can be deleted after
 their sessions are deleted. See workspace lifecycle (internal documentation)
 for the authenticated A2X methods and retention semantics.
 
-`service start --subsystem` and `service start --stdio` are equivalent to
-`service start --type subsystem` and `service start --type stdio`. These options
-are mutually exclusive.
-
-To enable MFA on startup and keep it enabled for subsequent starts/restarts:
-
-```sh
-sudo agenux mfa enroll
-sudo agenux service start --subsystem --mfa
-sudo agenux service restart
-```
-
-`start --mfa` enables and saves MFA enforcement; `start` without the flag
-disables it. `restart` retains the saved MFA setting. Neither changes the key.
-Every start enables startup on boot. Use `stop --forever` to stop and disable
-boot startup; plain `stop` is temporary.
-
 ### Local and remote managed sessions
 
 Use `agenux --instance NAME session new` locally, then attach from Janus CLI or
@@ -371,8 +378,6 @@ entry and does not create a managed session.
 
 The internal implementation and acceptance checklist covers M1–M3 scope, supported imports, external-service attachment and remaining
 real-machine checks. The new client/service changes are local development builds.
-
-</details>
 
 ## License
 

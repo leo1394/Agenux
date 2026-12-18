@@ -18,6 +18,8 @@ import (
 // the current session's completed conversation and the new user message.
 type TextRuntime struct {
     tools adapter.HostTools
+    WarmWorkers int
+    warm *workerPool
     InputMedia []string
     InputModes multimedia.Modes
     WhisperModel string
@@ -27,9 +29,7 @@ type TextRuntime struct {
     Instance string
     instanceID string
     Agent string
-    Bundle string
-    ManagedRoot string
-    BunExecutable string
+    bunExecutable string
     ModelPolicy string
     entry string
     CodexAuthFile string
@@ -43,9 +43,6 @@ func(rt TextRuntime)bind(b agentruntime.RuntimeBinding)(TextRuntime,error){
     if !agentruntime.RuntimeNameOK(rt.Instance)||rt.Instance!=b.Name||!identity.ValidPrincipalID(b.ID)||
         rt.instanceID!=""&&rt.instanceID!=b.ID||rt.Agent!=""&&rt.Agent!=b.Agent||
         !def.System()||def.Text==adapter.NoText||b.Root==""||b.Executable==""{return rt,agentruntime.ErrRuntimeInstance}
-    if rt.Bundle!=""||rt.ManagedRoot!=""||rt.BunExecutable!=""{
-        return rt,errors.New("Runtime.Instance cannot be combined with Bundle, ManagedRoot or BunExecutable")
-    }
     rt.Agent,rt.instanceID=b.Agent,b.ID
     if rt.Model==""{rt.Model=def.Application().DefaultModel}
     return rt,nil
@@ -53,7 +50,7 @@ func(rt TextRuntime)bind(b agentruntime.RuntimeBinding)(TextRuntime,error){
 
 func(rt TextRuntime)resolve()(TextRuntime,agentruntime.RuntimeRevisions,error){
     if rt.Instance==""{
-        return rt,agentruntime.RuntimeRevisions{},errors.New("managed CLI requires Runtime.Instance; remove Bundle, ManagedRoot and BunExecutable")
+        return rt,agentruntime.RuntimeRevisions{},errors.New("managed CLI requires Runtime.Instance")
     }
     b,err:=agentruntime.LookupRuntime(rt.Instance);if err!=nil{return rt,agentruntime.RuntimeRevisions{},err}
     rt,err=rt.bind(b);if err!=nil{return rt,agentruntime.RuntimeRevisions{},err}
@@ -62,7 +59,7 @@ func(rt TextRuntime)resolve()(TextRuntime,agentruntime.RuntimeRevisions,error){
 
 func(rt TextRuntime)acquire()(TextRuntime,func(),error){
     rt,revisions,err:=rt.resolve();if err!=nil{return rt,nil,err}
-    if adapter.Lookup(rt.Agent).UsesBridge(){rt.BunExecutable=revisions.Native.Executable}
+    if adapter.Lookup(rt.Agent).UsesBridge(){rt.bunExecutable=revisions.Native.Executable}
     entry,release,err:=revisions.Acquire("",identity.Consumer)
     if err!=nil{return rt,release,err}
     if entry==""{release();return rt,nil,agentruntime.ErrRuntimeInstance}

@@ -45,9 +45,7 @@ func TestDelegatedBrokerProfile(t *testing.T){
 
 func TestApplicationCLINeedsManagedInstance(t *testing.T){
     for _,agent:=range adapter.SystemTypes(){
-        for _,rt:=range []TextRuntime{{Agent:agent},{Agent:agent,Bundle:"/alternate"},{Agent:agent,ManagedRoot:"/other"}}{
-            if _,_,err:=rt.resolve();err==nil{t.Fatal("unbound CLI accepted",agent)}
-        }
+        if _,_,err:=(TextRuntime{Agent:agent}).resolve();err==nil{t.Fatal("unbound CLI accepted",agent)}
     }
 }
 

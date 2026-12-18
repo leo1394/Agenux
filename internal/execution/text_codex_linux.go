@@ -1,7 +1,9 @@
 package execution
 
 import (
+    "agenux-cli/internal/consumerstats"
     "bytes"
+    "encoding/json"
     "context"
     "io"
     "log"
@@ -32,39 +34,90 @@ func(rt TextRuntime)validateCodex()error{
     return checkSandbox()
 }
 
-// One isolated CLI per turn. The private network has no external route. Its
+type stepHost interface{
+    adapter.CheckpointHost
+    CallReviewed(context.Context,string,json.RawMessage,adapter.IntentReview)(string,error)
+    HostFailure(error)
+}
+type sandboxStep struct{
+    stepHost
+    stop func()
+}
+func(s *sandboxStep)StopSandbox(){s.stop()}
+
+// One isolated CLI per step. The private network has no external route. Its
 // only egress is a one-shot Responses request constrained by the parent.
 func(rt TextRuntime)codexTurn(ctx context.Context,history []byte,emit func(string)error)error{
     if err:=rt.validateCodex();err!=nil{return err}
-    self,err:=os.Executable();if err!=nil{return err}
-    root,err:=os.MkdirTemp("","agx-turn-");if err!=nil{return err}
-    defer os.RemoveAll(root)
-    sock:=filepath.Join(root,"api.sock")
-    listener,err:=net.Listen("unix",sock);if err!=nil{return err}
     child,cancel:=context.WithCancel(ctx)
     defer cancel()
+    suspended:=make(chan struct{})
+    if adapter.Continuation(rt.tools)!=nil{
+        host,ok:=rt.tools.(stepHost)
+        if !ok{return ErrIsolation}
+        rt.tools=&sandboxStep{host,func(){close(suspended);cancel()}}
+    }
     server:=http.Server{Handler:adapter.CodexHostGate(child,rt.Model,history,http.DefaultTransport,rt.tools),ReadTimeout:20*time.Second,MaxHeaderBytes:16384,ErrorLog:log.New(io.Discard,"",0)}
     defer server.Close()
+    var w *blankWorker
+    if rt.warm!=nil{w=rt.warm.take(rt)}
+    if w==nil{
+        var err error
+        w,err=launchWorker(child,rt,false)
+        if err!=nil{return err}
+    }
+    defer os.RemoveAll(w.root)
+    defer w.cancel()
+    stop:=context.AfterFunc(child,w.cancel)
+    defer stop()
+    listener,cmd,out:=w.socket,w.cmd,w.out
     defer listener.Close()
     go server.Serve(listener)
+    text,err:=adapter.CodexResult(out)
+    if err!=nil{cancel()}
+    waitErr:=cmd.Wait()
+    if cmd.ProcessState!=nil{
+        rss:=cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss
+        peak:=&consumerstats.PeakRSSKiB
+        for old:=peak.Load();rss>old&&!peak.CompareAndSwap(old,rss);old=peak.Load(){}
+    }
+    select{
+    case <-suspended:
+        if ctx.Err()!=nil{return ctx.Err()}
+        return adapter.ErrSuspended
+    default:
+    }
+    if waitErr!=nil||err!=nil||ctx.Err()!=nil{return adapter.ErrCodexText}
+    return emit(text)
+}
+
+func launchWorker(ctx context.Context,rt TextRuntime,warm bool)(*blankWorker,error){
+    self,err:=os.Executable();if err!=nil{return nil,err}
+    root,err:=os.MkdirTemp("","agx-turn-");if err!=nil{return nil,err}
+    started:=false
+    defer func(){if !started{os.RemoveAll(root)}}()
+    sock:=filepath.Join(root,"api.sock")
+    listener,err:=net.ListenUnix("unix",&net.UnixAddr{Name:sock,Net:"unix"});if err!=nil{return nil,err}
+    child,cancel:=context.WithCancel(ctx)
+    defer func(){if !started{cancel();listener.Close()}}()
     args:=[]string{"--unshare-all","--die-with-parent","--new-session","--clearenv","--cap-drop","ALL",
         "--ro-bind",self,"/worker","--ro-bind",rt.entry,"/codex","--ro-bind",sock,"/api.sock",
         "--tmpfs","/tmp","--tmpfs","/home","--tmpfs","/work","--proc","/proc","--dev","/dev",
         "--dir","/home/.codex","--ro-bind",rt.CodexAuthFile,"/home/.codex/auth.json",
         "--chdir","/work","--setenv","HOME","/home","--setenv","CODEX_HOME","/home/.codex",
-        "--setenv","PATH","/nonexistent","--setenv","LANG","C.UTF-8","--","/worker","consumer","codex-worker",rt.Model}
+        "--setenv","PATH","/nonexistent","--setenv","LANG","C.UTF-8"}
+    if warm{args=append(args,"--setenv","AGENUX_BLANK","1")}
+    args=append(args,"--","/worker","consumer","codex-worker",rt.Model)
     cmd:=exec.CommandContext(child,"/usr/bin/bwrap",args...)
     cmd.Env=[]string{"PATH=/usr/bin:/bin"}
     // Only the trusted gateway builds model input. Do not expose uploaded
     // bytes, past turns or a host path to the ephemeral CLI process.
     cmd.Stdin=bytes.NewReader([]byte("Respond to the current application message.\n"))
     cmd.WaitDelay=time.Second
-    out,err:=cmd.StdoutPipe();if err!=nil{return err}
-    if err=cmd.Start();err!=nil{return err}
-    text,err:=adapter.CodexResult(out)
-    if err!=nil{cancel()}
-    if cmd.Wait()!=nil||err!=nil||ctx.Err()!=nil{return adapter.ErrCodexText}
-    return emit(text)
+    out,err:=cmd.StdoutPipe();if err!=nil{return nil,err}
+    if err=cmd.Start();err!=nil{out.Close();return nil,err}
+    started=true
+    return &blankWorker{path:rt.entry,model:rt.Model,born:time.Now(),cmd:cmd,cancel:cancel,socket:listener,out:out,root:root},nil
 }
 
 // This process runs inside bubblewrap. The only listener belongs to this
@@ -72,6 +125,10 @@ func(rt TextRuntime)codexTurn(ctx context.Context,history []byte,emit func(strin
 func CodexWorker(model string)error{
     if !adapter.ValidAstra(model)||os.Geteuid()==0||os.Getenv("CODEX_HOME")!="/home/.codex"{return adapter.ErrCodexText}
     self,err:=os.Executable();if err!=nil||self!="/worker"{return adapter.ErrCodexText}
+    if os.Getenv("AGENUX_BLANK")=="1"{
+        os.Unsetenv("AGENUX_BLANK")
+        if err=awaitAssignment();err!=nil{return err}
+    }
     listener,err:=net.Listen("tcp4","127.0.0.1:0");if err!=nil{return err}
     defer listener.Close()
     tr:=&http.Transport{DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,"unix","/api.sock")}}

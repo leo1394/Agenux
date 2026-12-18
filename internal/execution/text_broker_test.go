@@ -15,7 +15,7 @@ func TestTextBrokerRejectsWrongResource(t *testing.T){
     root:=t.TempDir()
     subject:=identity.ConsumerSubject("issuer","tenant","app","owner","resource","session:create session:read chat:send",time.Now().Add(time.Hour))
     m:=session.Bind(subject,identity.Consumer,"resource")
-    id,err:=m.CreateText(root);if err!=nil{t.Fatal(err)}
+    id,err:=m.NewID();if err!=nil{t.Fatal(err)}
     h,err:=m.Text(root,id,identity.SendText);if err!=nil{t.Fatal(err)}
     if !h.CanSend(root,"resource",id)||h.CanSend(root,"wrong",id)||h.CanSend(t.TempDir(),"resource",id){t.Fatal("handle binding")}
     row:=session.TextSession{ID:id,Turns:[]session.TextTurn{{Status:"running",Input:"forged"}}}
@@ -31,10 +31,10 @@ func TestTextBrokerRejectsWrongResource(t *testing.T){
     next,err:=b.Begin(h,id);if err!=nil{t.Fatal(err)}
     defer next.Close()
     row.Agent="codex";row.Model=adapter.AstraBaseline
-    if e:=session.SaveText(h.Path(),row);e!=nil{t.Fatal(e)}
+    if err=os.Mkdir(filepath.Dir(h.Key()),0700);err!=nil{t.Fatal(err)}
     if e:=next.Complete(context.Background(),&row,bind,emit);e!=ErrIsolation{t.Fatal("accepted agent change",e)}
-    if err=os.Rename(filepath.Dir(h.Path()),filepath.Join(root,"moved"));err!=nil{t.Fatal(err)}
-    if err=os.Symlink("moved",filepath.Dir(h.Path()));err!=nil{t.Fatal(err)}
+    if err=os.Rename(filepath.Dir(h.Key()),filepath.Join(root,"moved"));err!=nil{t.Fatal(err)}
+    if err=os.Symlink("moved",filepath.Dir(h.Key()));err!=nil{t.Fatal(err)}
     if _,err=m.Text(root,id,identity.SendText);err==nil{t.Fatal("followed symlink")}
 }
 

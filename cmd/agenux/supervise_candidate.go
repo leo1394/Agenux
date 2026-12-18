@@ -43,7 +43,7 @@ func readCandidateDeployment(path string)(candidateDeployment,error){
     if st.Mode().Perm()!=0600||st.Size()>65536{return c,errors.New("invalid candidate deployment file")}
     decoder:=json.NewDecoder(io.LimitReader(file,65537));decoder.DisallowUnknownFields()
     if decoder.Decode(&c)!=nil||decoder.Decode(new(any))!=io.EOF||!validDeploymentScope(c)||!instanceNamePattern.MatchString(c.Core.InstanceName)||len(c.Allowed)==0||len(c.Allowed)>128{return c,errors.New("invalid candidate deployment")}
-    if !identity.ValidPrincipalID(c.Core.InstanceID)||!adapter.Lookup(c.Core.AgentType).System()||!filepath.IsAbs(c.Core.Home)||filepath.Clean(c.Core.Home)!=c.Core.Home{return c,errors.New("invalid candidate core binding")}
+    if !c.Core.ValidA2XSlots()||!identity.ValidPrincipalID(c.Core.InstanceID)||!adapter.Lookup(c.Core.AgentType).System()||!filepath.IsAbs(c.Core.Home)||filepath.Clean(c.Core.Home)!=c.Core.Home{return c,errors.New("invalid candidate core binding")}
     for _,binary:=range []string{c.Binary,c.BrokerBinary}{if execution.ValidateAdministratorPath(binary,false)!=nil{return c,errors.New("untrusted candidate binary")}}
     if c.PublicSocket==c.BrokerSocket{return c,errors.New("candidate socket collision")}
     for _,socket:=range []string{c.PublicSocket,c.BrokerSocket}{if !filepath.IsAbs(socket)||filepath.Clean(socket)!=socket||execution.ValidateAdministratorPath(filepath.Dir(socket),true)!=nil{return c,errors.New("unsafe candidate socket directory")}}

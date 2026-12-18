@@ -11,13 +11,14 @@ const (
 type ApplicationContract struct{
     Mode ApplicationMode
     DefaultModel,ModelPolicy string
+    HostTools,Checkpoint,Prewarm bool
 }
 
 func(d Definition)Application()ApplicationContract{
     switch d.Text{
     case TextPi,TextOpenCode:return ApplicationContract{Mode:SandboxCLI}
     case TextHeadless:return ApplicationContract{Mode:HeadlessCLI}
-    case TextCodex:m:=d.Models();return ApplicationContract{Mode:RestrictedGateway,DefaultModel:m.Baseline,ModelPolicy:m.Policy}
+    case TextCodex:m:=d.Models();return ApplicationContract{Mode:RestrictedGateway,DefaultModel:m.Baseline,ModelPolicy:m.Policy,HostTools:true,Checkpoint:true,Prewarm:true}
     }
     return ApplicationContract{}
 }

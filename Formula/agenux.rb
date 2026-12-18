@@ -26,10 +26,11 @@ class Agenux < Formula
   end
 
   test do
-    expected = build.head? ? "agenux version dev (development build)" : "agenux version 0.1.7 (2026-12-16)"
+    expected = build.head? ? "agenux version dev (development build)" : "agenux version 1.0.0 (2026-12-19)"
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux --version")
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux version")
-    assert_match "runtime install", shell_output("#{bin}/agenux --help")
+    assert_match "agenux consumer init", shell_output("#{bin}/agenux --help")
+    assert_match "runtime install", shell_output("#{bin}/agenux runtime --help")
     assert_path_exists libexec/"agenux/requirements.txt"
     assert_predicate bin/"agenux-install", :executable?
   end

@@ -35,17 +35,14 @@ func managementContext(reader managementReader,name string)(nativeAgentContext,e
     if headerErr==nil&&header.Scope=="production"{
         deployment,e:=readCandidateDeployment(filepath.Join(base,"config.json"));if e!=nil{return result,e};if deployment.Core.InstanceName!=name{return result,errors.New("system instance name mismatch")};_,uid,_,account,e:=deploymentRuntime(deployment,true);if e!=nil{return result,e};if uid==0{return result,errors.New("root control identity refused")};result.production=&deployment;result.account=account;result.home=deployment.Core.Home;result.config=&nativeManagementConfig{discoveryConfig:discoveryConfig{Agent:deployment.Core.AgentType,ServiceUser:account.Username,MFA:true,Transport:"subsystem"},Home:deployment.Core.Home};return result,nil
     }
-    var c nativeManagementConfig
-    if err=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&c);err==nil{
-        result.account,err=user.Lookup(c.ServiceUser);if err!=nil{return result,errors.New("service account unavailable")}
-        result.config=&c;result.home=c.Home
-    }else if os.IsNotExist(err){
+    if headerErr==nil{return result,errors.New("system instance requires a production deployment")}
+    if os.IsNotExist(headerErr){
         if name!="default"{return result,errors.New("named Agent instance is not registered")}
         if os.Geteuid()==0&&os.Getenv("SUDO_USER")!=""{result.account,err=user.Lookup(os.Getenv("SUDO_USER"))}else{result.account,err=user.LookupId(strconv.Itoa(os.Geteuid()))}
         if err!=nil{return result,errors.New("local account unavailable")}
         result.home=os.Getenv("AGENUX_HOME")
         if result.home==""{result.home=filepath.Join(result.account.HomeDir,".agenux");if name!="default"{result.home=filepath.Join(result.account.HomeDir,".local","share","agenux-instances",name,"state")}}
-    }else{return result,err}
+    }else{return result,headerErr}
     if !filepath.IsAbs(result.home)||filepath.Clean(result.home)!=result.home{return result,errors.New("invalid Agent state directory")}
     return result,nil
 }

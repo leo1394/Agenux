@@ -40,6 +40,7 @@ func ReadConfig(path string,v any) error {
 
 func (s Service) Serve(handler http.Handler) error {
     server:=http.Server{Addr:s.Listen,Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:16384}
+    if observer,ok:=handler.(interface{ConnState(net.Conn,http.ConnState)});ok{server.ConnState=observer.ConnState}
     if s.CertFile!="" && s.KeyFile!="" {
         server.TLSConfig=&tls.Config{MinVersion:tls.VersionTLS13}
         if s.StrictPQ {

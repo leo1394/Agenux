@@ -4,7 +4,8 @@ import (
     "agenux-cli/internal/identity"
     sessions "agenux-cli/internal/session"
     "os"
-    "path/filepath"
+    "agenux-cli/internal/core"
+    "context"
     "testing"
     "time"
     "crypto/rand"
@@ -19,7 +20,7 @@ func TestExplicitClaim(t *testing.T){
         return sessions.Bind(s.WithClaimProof(client,thumb,guest,authTime),identity.Consumer,"api")
     }
     scopes:="session:read session:create"
-    src:=manager("guest","session:read chat:send","app","a",&yes,0)
+    src:=manager("guest","session:create session:read chat:send","app","a",&yes,0)
     dst:=manager("account",scopes,"app","a",&no,now)
     other:=manager("other","session:create session:read chat:send","app","a",&no,now)
     if !dst.CanClaim(src){t.Fatal("valid pair rejected")}
@@ -31,21 +32,27 @@ func TestExplicitClaim(t *testing.T){
         if bad.CanClaim(src){t.Fatal("invalid transfer permitted")}
     }
     root:=t.TempDir()
-    id:=randomID()
-    path:=filepath.Join(root,src.Owner(),id+".json")
-    if err:=os.Mkdir(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
-    row:=sessions.TextSession{ID:id,Turns:[]sessions.TextTurn{{ID:"message",Status:"running",Input:"old"}}}
-    if err:=sessions.SaveText(path,row);err!=nil{t.Fatal(err)}
-    if dst.ClaimText(root,id,src)!=sessions.ErrTextBusy{t.Fatal("moved active session")}
-    row.Turns[0].Status="done"
-    if err:=sessions.SaveText(path,row);err!=nil{t.Fatal(err)}
-    for i:=0;i<2;i++{
-        if dst.ClaimText(root,id,src)!=nil{t.Fatal("transfer failed")}
+    if err:=os.Chmod(root,0700);err!=nil{t.Fatal(err)}
+    svc,err:=core.OpenTextService("api",root,&testCLIBroker{root:root,audience:"api"},core.Limits{})
+    if err!=nil{t.Fatal(err)}
+    defer svc.Close()
+    id,err:=svc.Create(src);if err!=nil{t.Fatal(err)}
+    release:=make(chan struct{})
+    current:=func(ctx context.Context)bool{select{case <-release:return true;case <-ctx.Done():return false}}
+    if _,err=svc.Submit(src,id,"one","first",current);err!=nil{t.Fatal(err)}
+    if svc.Claim(dst,src,id)!=sessions.ErrTextBusy{t.Fatal("moved active session")}
+    close(release)
+    deadline:=time.Now().Add(3*time.Second)
+    for{
+        err=svc.Claim(dst,src,id)
+        if err!=sessions.ErrTextBusy||time.Now().After(deadline){break}
+        time.Sleep(time.Millisecond)
     }
-    if _,err:=os.Stat(path);!os.IsNotExist(err){t.Fatal("guest retained access")}
-    if dst.ClaimText(root,id,other)!=sessions.ErrNotFound || other.ClaimText(root,id,src)!=sessions.ErrNotFound{t.Fatal("unrelated claim")}
-    after,err:=sessions.ReadText(filepath.Join(root,dst.Owner(),id+".json"))
-    if err!=nil || after.Turns[0].Input!="old"{t.Fatal("history lost")}
+    if err!=nil||svc.Claim(dst,src,id)!=nil{t.Fatal("transfer failed",err)}
+    if _,err=svc.Events(src,id,&core.TextCursor{});err==nil{t.Fatal("guest retained access")}
+    if svc.Claim(dst,other,id)==nil||svc.Claim(other,src,id)==nil{t.Fatal("unrelated claim")}
+    after,err:=svc.Events(dst,id,&core.TextCursor{})
+    if err!=nil||len(after)!=2||after[0].Text!="answer"||after[1].Kind!="done"{t.Fatal("history lost",err)}
 }
 
 func randomID()string{

@@ -41,7 +41,8 @@ func(s serviceLifecycle)apply(name,action string,forever bool,out io.Writer)erro
     if (action!="stop"&&action!="restart"&&action!="start")||(forever&&action!="stop"){return errors.New("invalid lifecycle operation")}
     base,unit,label,err:=s.reader.paths(name);if err!=nil{return err}
     if err=trustedServiceFile(unit,s.reader.owner);err!=nil{return err}
-    if _,err=readDiscoveryConfig(filepath.Join(base,"config.json"),s.reader.owner);err!=nil{return err}
+    c,err:=readDiscoveryConfig(filepath.Join(base,"config.json"),s.reader.owner);if err!=nil{return err}
+    if c.systemName!=name{return errors.New("system instance name mismatch")}
     if action=="start"{if err=s.boot(label,true);err!=nil{return err};active,e:=s.reader.running(label);if e!=nil{return e};if !active{if err=s.startRegistered(base,unit,label);err!=nil{return err}}else if err=trustedServiceFile(filepath.Join(base,"ready"),s.reader.owner);err!=nil{return err};_,err=fmt.Fprintln(out,"Service ready");return err}
     if action=="restart"{if err=s.boot(label,true);err!=nil{return err}}
     if err=s.stop(label);err!=nil{return err}
@@ -84,18 +85,11 @@ func serviceLogs(args []string)error{
     command:="/usr/bin/tail";argv:=[]string{"-n","100"}
     if reader.linux{command="/usr/bin/journalctl";argv=[]string{"-u",label,"-n","100"}}
     if follow{argv=append(argv,"-f")}
-    if !reader.linux{var schema struct{Version int;Scope string};if err=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&schema);err!=nil{return err};log:="service.log";if schema.Scope=="production"&&schema.Version==2{log="supervisor.log"};argv=append(argv,filepath.Join(base,log))}
+    if !reader.linux{
+        c,e:=readDiscoveryConfig(filepath.Join(base,"config.json"),reader.owner);if e!=nil{return e}
+        if c.systemName!=name{return errors.New("system instance name mismatch")}
+        argv=append(argv,filepath.Join(base,"supervisor.log"))
+    }
     child:=exec.Command(command,argv...);child.Stdin=os.Stdin;child.Stdout=os.Stdout;child.Stderr=os.Stderr
     return child.Run()
-}
-
-// Legacy installation flags are supported only for legacy instances. A
-// production instance must use the hash-pinned, journaled installation plan.
-func refuseProductionLegacyManagement(reader managementReader)error{
-    name:=os.Getenv("AGENUX_INSTANCE");if name==""{name="default"}
-    base,_,_,err:=reader.paths(name);if err!=nil{return err}
-    var schema struct{Version int;Scope string}
-    if err=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&schema);err!=nil{if os.IsNotExist(err){return nil};return err}
-    if schema.Scope=="production"||schema.Version==2{return errors.New("production service changes require agenux installation preflight|apply|recover|rollback --plan; legacy installation flags and uninstall are refused")}
-    return nil
 }

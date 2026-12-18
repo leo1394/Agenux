@@ -57,7 +57,9 @@ func TestMFAUnsafeKeyAndCounter(t *testing.T){
             case "public-key":os.Chmod(key,0644)
             case "short-key":os.Chmod(key,0600);os.WriteFile(key,[]byte("short"),0600)
             case "symlink-counter":os.Symlink(key,counter)
-            case "public-counter":os.WriteFile(counter,[]byte("1"),0644)
+            case "public-counter":
+                if err:=os.WriteFile(counter,[]byte("1"),0644);err!=nil{t.Fatal(err)}
+                if err:=os.Chmod(counter,0644);err!=nil{t.Fatal(err)}
             case "corrupt-counter":os.WriteFile(counter,[]byte("NaN"),0600)
             }
             if _,err:=LoadMFA(s);err==nil{t.Fatal("unsafe state accepted")}
