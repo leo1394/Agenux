@@ -25,7 +25,7 @@ func TestInstalledPiNativeStart(t *testing.T){
     state,err:=store.OpenCandidate(home);if err!=nil{t.Fatal(err)};defer state.Close()
     repo,err:=session.New(state,"00000000-0000-4000-8000-000000000001");if err!=nil{t.Fatal(err)}
     owner:=identity.Principal{ID:"00000000-0000-4000-8000-000000000002",Username:"fixture"};sid,err:=repo.Open(owner);if err!=nil{t.Fatal(err)}
-    socketDir,err:=os.MkdirTemp("/private/tmp","ag-pi-");if err!=nil{t.Fatal(err)};defer os.RemoveAll(socketDir)
+    socketDir,err:=os.MkdirTemp(socketTestRoot(),"ag-pi-");if err!=nil{t.Fatal(err)};defer os.RemoveAll(socketDir)
     socket:=filepath.Join(socketDir,"ready.sock");listener,err:=net.Listen("unix",socket);if err!=nil{t.Fatal(err)};os.Chmod(socket,0600)
     ready:=make(chan struct{},1)
     server:=&http.Server{ReadHeaderTimeout:time.Second,Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"||r.URL.Path!="/ready"{w.WriteHeader(403);return};select{case ready<-struct{}{}:default:};w.WriteHeader(200)})}

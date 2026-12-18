@@ -60,8 +60,8 @@ func(rt TextRuntime)nativeMounts(plan adapter.TextLaunch)([]string,error){
         "--chdir","/home","--setenv","HOME","/home","--setenv","PATH","/usr/bin","--setenv","LANG","C.UTF-8"}
     executable:=rt.entry
     if plan.Packages!=""{
-        if !filepath.IsAbs(plan.Packages)||!filepath.IsAbs(rt.BunExecutable)||!strings.HasSuffix(rt.entry,"/node_modules/"+adapter.PiCLIPath){return nil,ErrIsolation}
-        executable=rt.BunExecutable
+        if !filepath.IsAbs(plan.Packages)||!filepath.IsAbs(rt.bunExecutable)||!strings.HasSuffix(rt.entry,"/node_modules/"+adapter.PiCLIPath){return nil,ErrIsolation}
+        executable=rt.bunExecutable
         packages:=strings.TrimSuffix(rt.entry,"/"+adapter.PiCLIPath)
         args=append(args,"--ro-bind",packages,plan.Packages)
     }

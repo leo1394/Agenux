@@ -8,31 +8,48 @@ flowchart TD
         subgraph CORE["Agenux Core"]
             direction LR
             subgraph TRANSPORT["Transport"]
-                direction TB
-                SSH["OpenSSH / A2X<br/>Instance discovery · Connections"]
-                HTTPS["HTTPS / OAuth / DPoP<br/>Discovery · Proof checks · Messages · Attachments · SSE"]
+                direction LR
+                SSH["OpenSSH / A2X<br/>Discovery and reconnect<br/>Native terminals and tasks"]
+                subgraph HTTPS_GROUP["HTTPS / OAuth2"]
+                    direction LR
+                    ROUTER["Consumer Router<br/>Assign by grant · Route by SID"]
+                    HTTPS["Consumer Service × N<br/>One agent instance<br/>Own scheduler and storage"]
+                end
             end
-            POLICY["Identity and lifecycle<br/>MFA · Authorization · Instances · Sessions · Exclusive control · Tasks"]
-            subgraph INPUTS[" "]
-                direction TB
-                MEDIA["Multimedia Processing<br/>Validation · PDF · OCR · Transcription"]
-                TOOLS["Shared MCP<br/>Catalog checks · Call and result routing"]
+            POLICY["Identity and lifecycle<br/>MFA · Authorization · Instances · Sessions · Terminal control · Tasks"]
+            CONTEXT["Session isolation<br/>Check ownership and scope history<br/>Match results to messages and calls"]
+            subgraph SLOT_POLICY["Slot policy selection · Configured per channel"]
+                direction LR
+                A2X_SLOTS["OpenSSH / A2X<br/>Per connection by default · Optional multiplexing<br/>Reserve on connect, free on disconnect"]
+                HTTPS_SLOTS["HTTPS<br/>Multiplex by default · Optional full turn<br/>Fair queue by tenant, app and user"]
             end
-            subgraph ADAPTATION[" "]
+            SSH --> A2X_SLOTS
+            HTTPS --> HTTPS_SLOTS
+            A2X_SLOTS -->|Native work| BROKER["Execution Broker<br/>OS accounts · Processes · Directories<br/>Credentials · Permissions"]
+            HTTPS_SLOTS -->|Scheduled steps| BROKER
+            subgraph SHARED["Shared capabilities · Used as needed across stages"]
                 direction TB
-                REGISTRY["Adapter Registry<br/>Trusted registration · Capabilities<br/>Adapter selection"]
-                DRIVER["Agent Adapter Interface<br/>Native launch · Resume · Configuration<br/>Runtime differences · Protocol translation"]
-            end
-            subgraph EXECUTION[" "]
-                direction TB
+                subgraph INPUTS[" "]
+                    direction LR
+                    MEDIA["Multimedia Processing<br/>Validation · PDF · OCR · Transcription"]
+                    TOOLS["Shared MCP<br/>Catalog checks · Call and result routing"]
+                end
+                subgraph ADAPTATION[" "]
+                    direction LR
+                    REGISTRY["Adapter Registry<br/>Trusted registration · Capabilities<br/>Adapter selection"]
+                    DRIVER["Agent Adapter Interface<br/>Native launch · Resume · Configuration<br/>Runtime differences · Protocol translation"]
+                end
                 RUNTIME["Shared Runtime<br/>Install · Check and pin versions<br/>Auto-upgrades · Rollback"]
-                BROKER["Execution Broker<br/>OS accounts · Processes · Directories<br/>Credentials · Permissions"]
+                INPUTS ~~~ ADAPTATION ~~~ RUNTIME
             end
+            POLICY -.-> CONTEXT
+            CONTEXT -.-> BROKER
+            BROKER -.- SHARED
         end
 
-        CORE --> PERSONAL["Personal environment<br/>SSH identity · Personal workspace"]
-        CORE --> DELEGATE["Delegated environment<br/>Dedicated account · Sessions & jobs"]
-        CORE --> CONSUMER["Isolated application<br/>Multimedia input · Private history"]
+        BROKER --> PERSONAL["Personal environment<br/>SSH identity · Personal workspace"]
+        BROKER --> DELEGATE["Delegated environment<br/>Dedicated account · Sessions & jobs"]
+        BROKER --> CONSUMER["Isolated application<br/>Multimedia input · Private history"]
         subgraph STORAGE["Persistent storage<br/>Isolated by identity and grant"]
             direction TB
             HISTORY["Sessions and history"]
@@ -41,6 +58,14 @@ flowchart TD
             HISTORY ~~~ TASKS ~~~ ATTACHMENTS
         end
         CORE --> STORAGE
+        subgraph SESSION_MONITOR["Session storage and monitoring"]
+            direction TB
+            WAL[("Separate SQLite WAL per service<br/>Sessions · Messages · Queue · Quotas<br/>Events · Sealed checkpoints · Receipts")]
+            EVENTS["SSE notifications · Resume by cursor<br/>Last-Event-ID"]
+            METRICS["Capacity and latency<br/>Connections · Queue · Execution · Waits<br/>First output · Peak RSS · RPM / TPM"]
+            WAL --> EVENTS
+        end
+        CORE <-->|HTTPS sessions| SESSION_MONITOR
 
         subgraph ADAPTER["Managed Agent CLIs"]
             direction TB
@@ -58,6 +83,7 @@ flowchart TD
     subgraph AUTHZONE["Agenux Console"]
         direction LR
         AUTH["OAuth authorization<br/>Sign-in · Anonymous access"]
+        SERVICE_GRANTS["Application service grants · Tags limit which services each app can use"]
         APPTOOLS["Application tool permissions<br/>Scopes · Allowed extension tools"]
         subgraph CONTROL[" "]
             direction TB
@@ -67,21 +93,25 @@ flowchart TD
         REDIS[("Grants and DPoP replay protection<br/>Redis")]
     end
 
-    JANUS <-->|OpenSSH / A2X| CORE
+    JANUS <-->|OpenSSH / A2X| SSH
     APP <-->|AI Service URL| GATEWAY
     GATEWAY <-->|"Sessions · Capabilities · Tool calls"| CORE
-    GATEWAY <-->|"OAuth Authorization"| AUTHZONE
-    CORE <-->|Resource authorization| AUTHZONE
+    GATEWAY <-->|"/oauth/*"| AUTHZONE
+    ROUTER <-->|Service grants| AUTHZONE
+    style SERVICE_GRANTS fill:#e5f7ff,stroke:#96c8e8,color:#174e80
+    style HTTPS_GROUP fill:#eafaf7,stroke:#78cabb,color:#06685f
+    style ROUTER fill:#effbf9,stroke:#32988c,color:#065e57
+    CORE <-->|Router authorization and rechecks| AUTHZONE
 
     style GATEWAY fill:#e0f7f5,stroke:#127d80,color:#115e63
     style AGENUX fill:#e2e5e9,stroke:#b8bfc8,color:#344054
     style CORE fill:#f5f9ff,stroke:#397de4
     style AUTHZONE fill:#fffaf3,stroke:#f28a2a
     style ADAPTATION fill:transparent,stroke:transparent
-    style EXECUTION fill:transparent,stroke:transparent
+    style SHARED fill:#f8fbff,stroke:#aabfd6,color:#344f70
     style CONTROL fill:transparent,stroke:transparent
     style TRANSPORT fill:#e0f1ff,stroke:#98c9ec,color:#174e80
-    style SSH fill:#f3f9ff,stroke:#9bc6ef,color:#174e80
+    style SSH fill:#afd6ff,stroke:#468ee8,color:#084c9b
     style HTTPS fill:#eefcf9,stroke:#90d8cf,color:#116459
     style POLICY fill:#ebe8ff,stroke:#c0b7ed,color:#493b8e
     style REGISTRY fill:#dff5ed,stroke:#95d2bc,color:#126348
@@ -101,3 +131,12 @@ flowchart TD
     style HISTORY fill:#e4f1ff,stroke:#add1fa,color:#175da6
     style TASKS fill:#f1eaff,stroke:#cdb9f3,color:#6743a2
     style ATTACHMENTS fill:#ddf7ef,stroke:#95d9c6,color:#0c715e
+
+    style CONTEXT fill:#edf2ff,stroke:#aebfe9,color:#395795
+    style SLOT_POLICY fill:#f0f5fc,stroke:#97b5dc,color:#244c7e
+    style SESSION_MONITOR fill:#f5f9ff,stroke:#397de4,color:#2864b6
+    style A2X_SLOTS fill:#e4f1ff,stroke:#add1fa,color:#175ca7
+    style HTTPS_SLOTS fill:#e2f7f3,stroke:#95d9c6,color:#06685f
+    style WAL fill:#e4f1ff,stroke:#add1fa,color:#175ca7
+    style EVENTS fill:#e2f7f3,stroke:#95d9c6,color:#06685f
+    style METRICS fill:#edeaff,stroke:#c4b9ee,color:#543f94

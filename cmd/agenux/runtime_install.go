@@ -24,7 +24,7 @@ func checkInstallTarget(reader managementReader,name,kind string)error{
     base,_,_,err:=reader.paths(name);if err!=nil{return err}
     c,err:=readDiscoveryConfig(filepath.Join(base,"config.json"),reader.owner)
     if os.IsNotExist(err){return nil};if err!=nil{return err}
-    if c.systemName!=""&&c.systemName!=name||c.Agent!=""&&c.Agent!=kind{return errors.New("runtime does not match selected instance")}
+    if c.systemName!=name||c.Agent!=kind{return errors.New("runtime does not match selected instance")}
     return nil
 }
 func installRuntime(self string, args []string) error {

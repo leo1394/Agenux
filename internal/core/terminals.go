@@ -105,7 +105,13 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
             if params.Mode!=nil&&*params.Mode!="control"&&*params.Mode!="view"{return nil,terminal.ErrMode}
             if !s.canStartLocked(){return nil,errBusy}
             if len(r.jobs)>=32&&job==nil{return nil,terminal.ErrLimit}
-            job,err=r.launch(s.operationContext(auth),principal,sid,params.Cols,params.Rows,peer.catalog);if err!=nil{return nil,err};r.jobs[key]=job
+            if !s.tryNativeSlot(){return nil,errBusy}
+            job,err=r.launch(s.operationContext(auth),principal,sid,params.Cols,params.Rows,peer.catalog)
+            if err!=nil{s.releaseNativeSlot();return nil,err}
+            r.jobs[key]=job
+            if s.nativeSlots!=nil{
+                go func(done <-chan struct{}){<-done;s.releaseNativeSlot()}(job.Done())
+            }
         }
         result,q,err:=job.Attach(peer.id,peer.catalog,params);if err!=nil{return nil,err}
         result.ObserveOnly=observer;peer.stream(s.operationContext(auth),job,q,sid);return result,nil

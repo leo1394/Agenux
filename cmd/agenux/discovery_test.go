@@ -1,7 +1,11 @@
 package main
 
 import (
+    "agenux-cli/internal/core"
+    "agenux-cli/internal/deployment"
+    "agenux-cli/internal/identity"
     "encoding/json"
+    "slices"
     "net"
     "os"
     "os/user"
@@ -19,7 +23,13 @@ func addDiscoveryFixture(t *testing.T,base,units,name string,c discoveryConfig){
     t.Helper();dir:=base;label:="agenux.service"
     if name!="default"{dir=filepath.Join(base,"instances",name);label="agenux-"+name+".service"}
     if err:=os.MkdirAll(dir,0700);err!=nil{t.Fatal(err)}
-    data,_:=json.Marshal(c);if err:=os.WriteFile(filepath.Join(dir,"config.json"),data,0600);err!=nil{t.Fatal(err)}
+    if c.Agent==""{c.Agent="pi"}
+    d:=candidateDeployment{Version:2,Scope:"production",Core:core.Config{InstanceName:name,AgentType:c.Agent},
+        Principals:[]identity.Principal{{Username:"fixture"}},Pins:map[string]string{"/opt/fixture":"fixture"}}
+    for user,id:=range c.Identities{
+        if c.Users==nil||slices.Contains(c.Users,user){d.Allowed=append(d.Allowed,deployment.Account{Name:user,Identity:id})}
+    }
+    data,_:=json.Marshal(d);if err:=os.WriteFile(filepath.Join(dir,"config.json"),data,0600);err!=nil{t.Fatal(err)}
     os.WriteFile(filepath.Join(units,label),[]byte("fixture"),0600)
 }
 func TestDiscoveryScopesIdentityAllowlistAndStoppedInstances(t *testing.T){

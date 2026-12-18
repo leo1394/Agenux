@@ -38,18 +38,19 @@ func TestManagementLifecycleNeverRestartsRetiringUnit(t *testing.T){
     if err:=flow.apply("default","restart",true,&bytes.Buffer{});err==nil{t.Fatal("accepted forever restart")}
 }
 
-func TestProductionManagementCannotFallBackToLegacyInstaller(t *testing.T){
-    t.Setenv("AGENUX_INSTANCE","default")
+func TestRemovedServiceInstallationCommands(t *testing.T){
+    for _,args:=range [][]string{{"service","uninstall"},{"service","install"},{"service","start","--subsystem"},{"service","start","--mfa"},{"service","start","--type","stdio"}}{
+        if _,err:=commandArgs(args);err==nil{t.Fatal("accepted unsupported service operation",args)}
+    }
     base,units:=discoveryFixture(t,"default",discoveryConfig{})
     reader:=managementReader{base:base,units:units,linux:true,owner:uint32(os.Getuid())}
-    path:=filepath.Join(base,"config.json")
-    for _,raw:=range []string{`{"Version":2,"Scope":"production"}`,`{"Version":2}`,`{"Scope":"production"}`,`{broken`}{
-        if err:=os.WriteFile(path,[]byte(raw),0600);err!=nil{t.Fatal(err)}
-        if err:=refuseProductionLegacyManagement(reader);err==nil{t.Fatal("production or invalid configuration reached legacy installer")}
+    flow:=serviceLifecycle{reader:reader,change:func(string,...string)error{t.Fatal("changed service");return nil}}
+    for _,raw:=range []string{`{"agent":"pi","mfa":true}`,`{"Version":2,"Scope":"production"}`,`{broken`}{
+        if err:=os.WriteFile(filepath.Join(base,"config.json"),[]byte(raw),0600);err!=nil{t.Fatal(err)}
+        if err:=flow.apply("default","start",false,&bytes.Buffer{});err==nil{t.Fatal("accepted invalid deployment")}
     }
-    if err:=os.WriteFile(path,[]byte(`{"agent":"pi","mfa":true}`),0600);err!=nil{t.Fatal(err)}
-    if err:=refuseProductionLegacyManagement(reader);err!=nil{t.Fatal(err)}
 }
+
 func TestActiveServiceWithoutReadyIsNotReportedReady(t *testing.T){
     base,units:=discoveryFixture(t,"default",discoveryConfig{})
     flow:=serviceLifecycle{reader:managementReader{base:base,units:units,linux:true,owner:uint32(os.Getuid()),query:func(string,...string)([]byte,error){return nil,nil}},change:func(string,...string)error{return nil}}

@@ -90,3 +90,17 @@ func TestConversationIsolation(t *testing.T){
     if len(history)!=3 || history[1].Role!="assistant" || history[2].Content!="next"{t.Fatal("incorrect model history")}
     if len(conversation([]session.TextTurn{{Input:"fresh",Status:"running"}}))!=1{t.Fatal("context leak")}
 }
+
+func TestCodexMetadataNoticeStillRequiresCompletedTurn(t *testing.T){
+    const notice="Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+    const final=`{"type":"item.completed","item":{"type":"agent_message","text":"ready"}}`+"\n"
+    const done=`{"type":"turn.completed"}`+"\n"
+    event:=func(msg string)string{
+        raw,_:=json.Marshal(map[string]any{"type":"item.completed","item":map[string]string{"type":"error","message":msg}})
+        return string(raw)+"\n"
+    }
+    if text,err:=CodexResult(strings.NewReader(event(notice)+final+done));err!=nil||text!="ready"{t.Fatal("metadata notice discarded completed turn")}
+    for _,data:=range []string{event(notice)+done,event(notice)+final,event(notice+" failed")+final+done,event("permission denied")+final+done,event(notice)+final+`{"type":"turn.failed"}`}{
+        if text,err:=CodexResult(strings.NewReader(data));err==nil||text!=""{t.Fatal("failed CLI returned success")}
+    }
+}

@@ -41,6 +41,14 @@ func (s *Server) turnCall(auth *identity.Connection,peer *terminalPeer,method st
     ctx,cancel:=context.WithCancel(s.operationContext(auth));turn:=&rpcTurn{sid:sid,cancel:cancel,done:make(chan struct{})};if r.turns==nil{r.turns=map[string]*rpcTurn{}};r.turns[key]=turn;r.mu.Unlock()
     peer.calls.bindTurn(turn)
     defer func(){cancel();peer.calls.bind(nil);r.mu.Lock();delete(r.turns,key);close(turn.done);r.mu.Unlock()}()
+    if s.nativeSlots!=nil{
+        if err=s.waitNativeSlot(ctx);err!=nil{return nil,err}
+        defer s.releaseNativeSlot()
+        if ctx.Err()!=nil{return nil,ctx.Err()}
+        checked,e:=s.authorize(auth,identity.NativeAccess);if e!=nil{return nil,e}
+        if checked!=owner{return nil,identity.ErrRevoked}
+        if _,err=s.sessions.Usable(owner,sid);err!=nil{return nil,err}
+    }
     result,err:=s.nativeTurn(ctx,owner,sid,request,func(ctx context.Context,input execution.ToolRequest)(execution.ToolResult,error){return peer.calls.callBound(ctx,nil,turn,sid,input)},func(state,text string)error{data:=map[string]any{"sessionId":sid};if state!=""{data["phase"]=state};if text!=""{data["text"]=text};return peer.notify("task.delta",data)})
     if err!=nil{return nil,err};if method=="task.send"{return result,nil}
     var id [16]byte;if _,err=rand.Read(id[:]);err!=nil{return nil,err};id[6]=(id[6]&15)|64;id[8]=(id[8]&63)|128

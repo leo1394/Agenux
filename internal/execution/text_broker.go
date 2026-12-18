@@ -34,16 +34,22 @@ func NewTextBroker(instance,root string,rt TextRuntime,limit int)(*TextBroker,er
     if err=rt.checkMedia();err!=nil{return nil,err}
     rt.InputMedia=slices.Clone(rt.InputMedia)
     if rt.ModelPolicy!=""&&rt.ModelPolicy!=def.Application().ModelPolicy{return nil,ErrIsolation}
-    if _,release,err:=rt.acquire();err!=nil{return nil,err}else{release()}
+    if rt.WarmWorkers<0||rt.WarmWorkers>min(limit,32)||rt.WarmWorkers>0&&!def.Application().Prewarm{return nil,ErrIsolation}
+    if first,release,err:=rt.acquire();err!=nil{return nil,err}else{
+        defer release()
+        if rt.WarmWorkers>0{rt.warm=newWorkerPool(first)}
+    }
     return &TextBroker{instance:instance,root:root,runtime:rt,acquire:rt.acquire,limit:limit},nil
 }
 
+func(b *TextBroker)Capacity()int{return b.limit}
+func(b *TextBroker)Close(){if b.runtime.warm!=nil{b.runtime.warm.close()}}
 func(b *TextBroker)InputModes()map[string]string{return maps.Clone(b.runtime.InputModes)}
 func(b *TextBroker)InputMedia()[]string{return slices.Clone(b.runtime.InputMedia)}
 func(b *TextBroker)Binding()(name,id,agent string){return b.runtime.Instance,b.runtime.instanceID,b.runtime.Agent}
 
-// A single-use invocation owns capacity and a pinned revision from admission
-// through the final session write. Closing an unused invocation cancels admission.
+// A single-use invocation owns capacity until the sandbox has been reaped.
+// A checkpoint may retain its revision lock without keeping a physical slot.
 type TextInvocation interface{
     Complete(context.Context,*session.TextSession,func(string,string)error,func(string)error)error
     Close()
@@ -55,7 +61,7 @@ type textInvocation struct{
     handle session.TextHandle
     id string
     runtime TextRuntime
-    release func()
+    release,unlock func()
     files []attachment.File
     started bool
 }
@@ -69,9 +75,21 @@ func(b *TextBroker)BeginInput(h session.TextHandle,id string,files []attachment.
     for _,file:=range files{
         if !slices.Contains(b.runtime.InputMedia,file.MediaType){return nil,ErrIsolation}
     }
-    release,err:=b.slots.reserveExecution(h.Path(),b.limit);if err!=nil{return nil,session.ErrLimit}
+    release,err:=b.slots.reserveExecution(h.Key(),b.limit);if err!=nil{return nil,session.ErrLimit}
     rt,unlock,err:=b.acquire();if err!=nil{release();return nil,err}
-    return &textInvocation{files:files,broker:b,handle:h,id:id,runtime:rt,release:func(){unlock();release()}},nil
+    return &textInvocation{files:files,broker:b,handle:h,id:id,runtime:rt,release:release,unlock:unlock},nil
+}
+
+func(v *textInvocation)PinRevision()func(){
+    v.mu.Lock();defer v.mu.Unlock()
+    release:=v.unlock
+    v.unlock=nil
+    return release
+}
+
+func(v *textInvocation)Revision()string{
+    if !adapter.Lookup(v.runtime.Agent).Application().Checkpoint{return ""}
+    return v.runtime.entry
 }
 
 func(v *textInvocation)BindHostTools(tools adapter.HostTools)error{
@@ -83,6 +101,7 @@ func(v *textInvocation)BindHostTools(tools adapter.HostTools)error{
 
 func(v *textInvocation)Close(){
     v.mu.Lock();defer v.mu.Unlock()
+    if v.unlock!=nil{v.unlock();v.unlock=nil}
     if v.release!=nil{v.release();v.release=nil}
 }
 
@@ -92,7 +111,7 @@ func(v *textInvocation)Complete(ctx context.Context,row *session.TextSession,bin
     v.started=true
     b,h,rt:=v.broker,v.handle,v.runtime
     if row==nil||row.ID!=v.id||!h.CanSend(b.root,b.instance,row.ID)||len(row.Turns)==0||emit==nil{return ErrIsolation}
-    stored,err:=session.ReadText(h.Path())
+    stored,err:=h.Read()
     if err!=nil||!reflect.DeepEqual(stored,*row)||stored.Turns[len(stored.Turns)-1].Status!="running"{return ErrIsolation}
     if err=rt.selectModel(ctx,b.root,stored);err!=nil{return err}
     if stored.Agent==""{

@@ -21,6 +21,8 @@ import (
     "time"
 )
 
+const MaxNativeExecutions=32
+
 // Broker traffic is private launcher IPC, not an A2X or CLI command surface.
 // The root policy remains the authority; the requester cannot select UID/GID.
 type BrokerRequest struct{Delegation *NativeRoute `json:",omitempty"`;Version int;Operation string;ProjectID string;Principal string;Session string;Plan adapter.Plan;Cols,Rows int;Run *RunSpec;Task *FixedTaskRequest;Before *int;External *ExternalRequest;Extension *ExtensionRequest;HistoryImport *HistoryImportRequest;PiTurn *PiTurnRequest;OpenCode *OpenCodeRequest}
@@ -57,7 +59,7 @@ func ServeBrokerConnection(conn *net.UnixConn,policy *IsolatedPolicy)error{
     if request.ProjectID!=""{return ErrIsolation}
     key:=request.Principal+":"+request.Session
     if request.Operation=="opencode"&&request.OpenCode!=nil&&request.OpenCode.Method=="history"{key+=":history"}
-    release,err:=capacity.reserveExecution(key,32);if err!=nil{return err};defer release()
+    release,err:=capacity.reserveExecution(key,MaxNativeExecutions);if err!=nil{return err};defer release()
     if request.Operation=="opencode"{return policy.serveOpenCode(conn,request,release)}
     if request.Operation=="pi-turn"{return policy.servePiTurn(conn,request,release)}
     if request.Operation=="history-import"{return serveHistoryImport(conn,policy,request)}

@@ -36,7 +36,10 @@ func TestRejectsLegacyAndUnsafePaths(t *testing.T){
             switch name{
             case "symlink-lock":os.Symlink("missing",filepath.Join(home,"go-core.lock"))
             case "hardlink-lock":os.WriteFile(filepath.Join(home,"alias"),nil,0600);os.Link(filepath.Join(home,"alias"),filepath.Join(home,"go-core.lock"))
-            case "public-lock":os.WriteFile(filepath.Join(home,"go-core.lock"),nil,0644)
+            case "public-lock":
+                path:=filepath.Join(home,"go-core.lock")
+                if err:=os.WriteFile(path,nil,0644);err!=nil{t.Fatal(err)}
+                if err:=os.Chmod(path,0644);err!=nil{t.Fatal(err)}
             case "version":os.WriteFile(filepath.Join(home,"go-core.version"),[]byte("999\n"),0600)
             default:os.WriteFile(filepath.Join(home,name),nil,0600)
             }

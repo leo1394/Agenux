@@ -1,0 +1,7 @@
+{
+  "Tags": "coding,tools",
+  "Runtime": {
+    "Instance": "codex-main",
+    "CodexAuthFile": "/var/lib/agenux/codex-main/auth.json"
+  }
+}

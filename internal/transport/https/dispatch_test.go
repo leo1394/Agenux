@@ -50,7 +50,14 @@ func(b *testCLIBroker)Complete(ctx context.Context,row *sessions.TextSession,bin
     return emit("answer")
 }
 
+func(*testCLIBroker)Capacity()int{return 1}
+
 func TestResourceToSharedRuntime(t *testing.T){
+    t.Run("exclusive",func(t *testing.T){testResourceRuntime(t,nil)})
+    t.Run("scheduled",func(t *testing.T){testResourceRuntime(t,&core.Schedule{MaxPending:4,MaxPendingBytes:1<<20,QueueSeconds:5})})
+}
+
+func testResourceRuntime(t *testing.T,schedule *core.Schedule){
     key,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if err!=nil{t.Fatal(err)}
     enc:=base64.RawURLEncoding.EncodeToString
     digest:=func(data []byte)string{h:=sha256.Sum256(data);return enc(h[:])}
@@ -60,7 +67,7 @@ func TestResourceToSharedRuntime(t *testing.T){
     var revoked atomic.Bool
     issuer:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
         sub:=r.FormValue("token")
-        c:=claims{Active:!revoked.Load(),Iss:"https://issuer.test",Aud:"resource",Client:"app",Tenant:"t",App:"app",Sub:sub,Grant:"grant",TokenType:"DPoP",
+        c:=claims{Tools:grantedTools{},Active:!revoked.Load(),Iss:"https://issuer.test",Aud:"resource",Client:"app",Tenant:"t",App:"app",Sub:sub,Grant:"grant",TokenType:"DPoP",
             Scope:"session:create session:read chat:send",Exp:time.Now().Unix()+300}
         if sub=="read"{c.Scope="session:read"}
         c.Cnf.JKT=digest(pub)
@@ -76,7 +83,7 @@ func TestResourceToSharedRuntime(t *testing.T){
     root:=t.TempDir()
     if err=os.Chmod(root,0700);err!=nil{t.Fatal(err)}
     broker:=&testCLIBroker{root:root,audience:cfg.Audience}
-    svc,err:=core.OpenTextService(cfg.Audience,root,broker,core.Limits{Owner:core.Limit{DailyTurns:2}});if err!=nil{t.Fatal(err)}
+    svc,err:=core.OpenTextService(cfg.Audience,root,broker,core.Limits{Owner:core.Limit{DailyTurns:2},Scheduler:schedule});if err!=nil{t.Fatal(err)}
     defer svc.Close()
     v:=&verifier{cfg:cfg,origin:origin,instance:svc.Instance(),client:*issuer.Client(),endpoint:issuer.URL+"/oauth/introspect",authorizeEndpoint:issuer.URL+"/internal/v1/authorize"}
     g:=gateway{auth:v,service:svc}
@@ -97,6 +104,7 @@ func TestResourceToSharedRuntime(t *testing.T){
     id:=post("alice","/v1/sessions","{}","",201)
     path:="/v1/sessions/"+id+"/messages"
     post("read","/v1/sessions","{}","",403)
+    post("alice",path,`{"text":"first","HTTPSSlotMode":"exclusive"}`,"override",400)
     post("bob",path,"{\"text\":\"first\"}","one",404)
     wait:=func(message string){
         a,e:=v.inspect(context.Background(),"alice","session:read");if e!=nil{t.Fatal(e)}
@@ -114,8 +122,8 @@ func TestResourceToSharedRuntime(t *testing.T){
     post("alice",path,"{\"text\":\"third\"}","three",429)
     a,err:=v.inspect(context.Background(),"alice","session:read");if err!=nil{t.Fatal(err)}
     h,err:=a.sessions.Text(root,id,identity.ReadSession);if err!=nil{t.Fatal(err)}
-    row,err:=sessions.ReadText(h.Path())
-    if err!=nil||row.Model!="demo"||row.Agent!="pi"||len(row.Turns)!=2||row.Turns[1].Status!="done"||broker.calls.Load()!=2{t.Fatal("persisted turn",err)}
+    events,err:=svc.Events(a.sessions,id,&core.TextCursor{})
+    if err!=nil||len(events)!=4||events[3].Kind!="done"||broker.calls.Load()!=2{t.Fatal("persisted events",err)}
     if h.CanSend(root,cfg.Audience,id){t.Fatal("read handle acquired send authority")}
     revoked.Store(true)
     post("alice","/v1/sessions","{}","",401)

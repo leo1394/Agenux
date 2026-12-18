@@ -22,6 +22,8 @@ import (
 
 type userInstance struct{
     adapter.UserProfile
+    A2XSlotMode core.SlotMode
+    A2XMaxSlots int
     name string
 }
 func readUserInstance(dir,name string)(*userInstance,error){
@@ -31,7 +33,8 @@ func readUserInstance(dir,name string)(*userInstance,error){
     if identity.OwnedPath(dir,os.ModeDir,true)!=nil||identity.OwnedPath(path,0,true)!=nil{return nil,errors.New("unsafe user instance registration")}
     if _,err:=os.Lstat(filepath.Join("/etc/agenux-endpoints",name+".json"));!os.IsNotExist(err){return nil,errors.New("conflicting system instance")}
     i:=&userInstance{name:name}
-    if err:=readTrustedManagementConfig(path,uint32(os.Getuid()),&i.UserProfile);err!=nil{return nil,err}
+    if err:=readTrustedManagementConfig(path,uint32(os.Getuid()),i);err!=nil{return nil,err}
+    if !(core.Config{A2XSlotMode:i.A2XSlotMode,A2XMaxSlots:i.A2XMaxSlots}).ValidA2XSlots(){return nil,core.ErrConfig}
     if err:=i.Validate();err!=nil{return nil,err}
     return i,nil
 }
@@ -132,7 +135,7 @@ func(i *userInstance)serve()error{
     if _,e:=os.Lstat(filepath.Join(state,"mfa.key"));os.IsNotExist(e){fmt.Println("Waiting for MFA enrollment");return nil}
     if identity.OwnedPath(filepath.Join(i.Root,"instance-id"),0,true)!=nil{return core.ErrConfig}
     data,e:=os.ReadFile(filepath.Join(i.Root,"instance-id"));if e!=nil{return e}
-    config:=core.Config{BuildVersion:version,Home:state,InstanceName:i.name,InstanceID:strings.TrimSpace(string(data)),AgentType:i.Type}
+    config:=core.Config{A2XSlotMode:i.A2XSlotMode,A2XMaxSlots:i.A2XMaxSlots,BuildVersion:version,Home:state,InstanceName:i.name,InstanceID:strings.TrimSpace(string(data)),AgentType:i.Type}
     server,e:=core.OpenUserInstance(config,i.UserProfile);if e!=nil{return e}
     defer server.Close()
     socket:=i.socket()

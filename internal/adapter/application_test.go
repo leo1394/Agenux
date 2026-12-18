@@ -15,6 +15,10 @@ func TestSystemApplicationCoverage(t *testing.T){
     for _,kind:=range SystemTypes(){
         d:=Lookup(kind)
         if !d.Tasks||d.Application().Mode==Disabled||!d.SupportsMedia("text/plain"){t.Fatal(kind)}
+        contract:=d.Application()
+        expected:=kind=="codex"
+        if d.HasHostTools()!=expected||contract.Checkpoint!=expected||contract.Prewarm!=expected{t.Fatal("unexpected consumer capabilities",kind)}
+        if kind=="pi"&&!d.ClientTools{t.Fatal("native bridge capabilities must remain independent")}
         if _,err:=d.TextArgs(AstraBaseline,"http://127.0.0.1/v1");err!=nil{t.Fatal(kind,err)}
     }
     if len(builtins)!=len(SystemTypes()){t.Fatal("non-CLI registration")}

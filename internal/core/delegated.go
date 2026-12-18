@@ -52,7 +52,7 @@ func(s *Server)bindNative(p identity.Principal,id,credential string)(*Server,err
     if _,collision:=b.profiles[id];collision{return nil,task.ErrDenied}
     route:=execution.NativeRoute{Owner:p.ID,Grant:id,Profile:grant.Profile}
     worker,err:=b.profiles[p.ID].DelegatedProfile(route);if err!=nil{return nil,err}
-    view:=&Server{config:s.config,state:s.state,sessions:s.sessions,toolClients:map[string]*clientCalls{}}
+    view:=&Server{config:s.config,nativeSlots:s.nativeSlots,state:s.state,sessions:s.sessions,toolClients:map[string]*clientCalls{}}
     profiles:=map[string]ExecutionProfile{id:{UID:worker.UID,Native:worker.Native,History:worker.History,External:worker.External}}
     if err=view.wireExecutionProfiles(profiles,b.socket,b.root);err!=nil{return nil,err}
     ctx,cancel:=context.WithDeadline(context.Background(),time.UnixMilli(grant.Expires))

@@ -50,7 +50,10 @@ func(s *Server)nativeTaskCall(auth *identity.Connection,peer *terminalPeer,metho
     if run==""&&s.nativeTurn==nil{return nil,errUnsupported}
     if adapter.ValidateTurn(&req)!=nil{return nil,task.ErrRequest}
     available:=run!=""||r.turns[key]==nil&&(job==nil||job.Snapshot().Finished)&&s.canStartLocked()
+    reserved:=run==""&&available&&s.tryNativeSlot()
+    if run==""{available=reserved}
     t,created,err:=g.ledger.BeginNative(g.NativeGrant,sid,run,stringParam(p,"idempotencyKey"),text,dispatch,available)
+    if reserved&&(err!=nil||!created){s.releaseNativeSlot()}
     if err!=nil{return nil,err}
     id=t.ID
     if !created{return read()}
@@ -65,6 +68,7 @@ func(s *Server)nativeTaskCall(auth *identity.Connection,peer *terminalPeer,metho
         r.turns[key]=turn
         go func(){
             defer s.wg.Done()
+            defer s.releaseNativeSlot()
             defer func(){cancel();r.mu.Lock();delete(r.turns,key);close(turn.done);r.mu.Unlock()}()
             err:=g.ledger.RunNative(ctx,g.NativeGrant,t.ID,func(ctx context.Context,in task.Input)(task.Outcome,error){
                 if ctx.Err()!=nil{return task.Outcome{},ctx.Err()}

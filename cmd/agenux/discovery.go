@@ -52,10 +52,18 @@ func readTrustedManagementConfig(path string,owner uint32,destination any)error{
     return nil
 }
 func readDiscoveryConfig(path string,owner uint32)(discoveryConfig,error){
-    var c discoveryConfig;var raw json.RawMessage;if err:=readTrustedManagementConfig(path,owner,&raw);err!=nil{return c,err}
-    var version struct{Version int;Scope string};if json.Unmarshal(raw,&version)!=nil{return c,errors.New("invalid service configuration")}
-    if version.Scope=="production"||version.Version==2{var deployment candidateDeployment;if json.Unmarshal(raw,&deployment)!=nil||!validDeploymentScope(deployment)||!adapter.Lookup(deployment.Core.AgentType).System(){return c,errors.New("invalid production service configuration")};c.systemName=deployment.Core.InstanceName;c.Agent=deployment.Core.AgentType;c.Transport="subsystem";c.MFA=true;c.ServiceUser="isolated-control";c.Identities=map[string]string{};for _,account:=range deployment.Allowed{c.Users=append(c.Users,account.Name);c.Identities[account.Name]=account.Identity};return c,nil}
-    err:=json.Unmarshal(raw,&c);return c,err
+    var c discoveryConfig
+    var d candidateDeployment
+    if err:=readTrustedManagementConfig(path,owner,&d);err!=nil{return c,err}
+    if d.Version!=2||d.Scope!="production"||!validDeploymentScope(d)||!instanceNamePattern.MatchString(d.Core.InstanceName)||!adapter.Lookup(d.Core.AgentType).System(){return c,errors.New("invalid production service configuration")}
+    c.systemName=d.Core.InstanceName
+    c.Agent=d.Core.AgentType
+    c.Transport="subsystem"
+    c.MFA=true
+    c.ServiceUser="isolated-control"
+    c.Identities=map[string]string{}
+    for _,account:=range d.Allowed{c.Users=append(c.Users,account.Name);c.Identities[account.Name]=account.Identity}
+    return c,nil
 }
 func currentAccountIdentity(account *user.User)(string,error){
     if runtime.GOOS=="darwin"{
@@ -85,12 +93,12 @@ func discoverRows(base,units string,linux bool,owner uint32,account *user.User,i
         if err:=trustedDiscoveryPath(filepath.Join(units,label),owner);err!=nil{if os.IsNotExist(err){continue};return result,err}
         resolved,err:=resolvedManagementBase(dir,name,owner);if err!=nil{return result,err};dir=resolved
         c,err:=readDiscoveryConfig(filepath.Join(dir,"config.json"),owner);if err!=nil{return result,err}
-        if c.systemName!=""&&c.systemName!=name{return result,errors.New("system instance name mismatch")}
+        if c.systemName!=name{return result,errors.New("system instance name mismatch")}
         if identity==""||c.Identities[account.Username]!=identity{continue}
         allowed:=c.Users==nil
         for _,name:=range c.Users{if name==account.Username{allowed=true}}
         if !allowed{continue}
-        kind:=c.Agent;if kind==""{kind="pi"};if !identifier.MatchString(kind){return result,errors.New("invalid agent type")}
+        kind:=c.Agent
         state:="stopped";if running(name){state="running"}
         result.Instances=append(result.Instances,discoveryEntry{Name:name,Type:kind,Status:state})
         if len(result.Instances)>128{return result,errors.New("too many accessible instances")}
@@ -105,20 +113,11 @@ func discoveryForUID(uid uint32)(discoveryResult,error){
     base,units:="/Library/Application Support/AgenuxSubsystem","/Library/LaunchDaemons"
     linux:=runtime.GOOS=="linux";if linux{base="/var/lib/agenux-deployment";units="/etc/systemd/system"}
     return discoverRows(base,units,linux,0,account,identity,func(name string)bool{
-        // A migrated instance can retain a private socket outside the current
-        // local CLI layout. Only the root-owned deployment selects that path.
         dir,_,_,err:=hostManagementReader().paths(name);if err!=nil{return false}
-        path:=filepath.Join(dir,"config.json")
-        var header struct{Scope string;Version int}
-        if readTrustedManagementConfig(path,0,&header)!=nil{return false}
-        if header.Scope=="production"||header.Version==2{
-            cfg,err:=readCandidateDeployment(path)
-            if err!=nil||cfg.Core.InstanceName!=name{return false}
-            conn,err:=candidateConnection(cfg.PublicSocket);if err!=nil{return false}
-            conn.Close();return true
-        }
-        conn,err:=localIngress(name)
-        if err!=nil{return false};conn.Close();return true
+        cfg,err:=readCandidateDeployment(filepath.Join(dir,"config.json"))
+        if err!=nil||cfg.Scope!="production"||cfg.Core.InstanceName!=name{return false}
+        conn,err:=candidateConnection(cfg.PublicSocket);if err!=nil{return false}
+        conn.Close();return true
     })
 }
 func discoveryPeer(peer *net.UnixConn,lookup func(uint32)(discoveryResult,error)){

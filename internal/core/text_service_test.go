@@ -12,6 +12,7 @@ import (
 )
 
 type sessionBroker struct{}
+func(sessionBroker)Capacity()int{return 1}
 func(sessionBroker)Binding()(string,string,string){return "pi-main","1440ccba-26d1-4be1-891f-ef9849f54519","pi"}
 func(sessionBroker)InputMedia()[]string{return []string{"text/plain"}}
 func(sessionBroker)InputModes()map[string]string{return map[string]string{"text/plain":"native"}}
@@ -49,15 +50,10 @@ func TestTextServiceOwnershipRecoveryAndAdmission(t *testing.T){
     message,err:=g.Submit(m,id,"key","question",revoked);if err!=nil{t.Fatal(err)}
     g.Close()
     if _,e:=g.Create(m);e==nil{t.Fatal("closed service accepted work")}
-    h,err:=m.Text(root,id,identity.ReadSession);if err!=nil{t.Fatal(err)}
-    row,err:=session.ReadText(h.Path());if err!=nil||len(row.Turns)!=1||row.Turns[0].Status!="error"{t.Fatal("revoked turn",err)}
-    row.Turns[0].Status="running"
-    if err=session.SaveText(h.Path(),row);err!=nil{t.Fatal(err)}
     g,err=open();if err!=nil{t.Fatal(err)}
     defer g.Close()
     if retry,e:=g.Submit(m,id,"key","question",revoked);e!=nil||retry!=message{t.Fatal("retry",e)}
     if _,e:=g.Submit(m,id,"key","changed",revoked);e!=session.ErrTextBusy{t.Fatal("conflicting retry",e)}
-    if _,e:=g.Submit(m,id,"new","question",revoked);e!=session.ErrLimit{t.Fatal("lost quota",e)}
     cursor:=&TextCursor{}
     events,err:=g.Events(m,id,cursor)
     if err!=nil||len(events)!=1||events[0].Kind!="error"||events[0].Message!=message{t.Fatal("recovery",err)}
@@ -65,6 +61,7 @@ func TestTextServiceOwnershipRecoveryAndAdmission(t *testing.T){
     if items,e:=g.Events(m,id,cursor);e!=nil||len(items)!=0{t.Fatal("cursor replay",e)}
     cursor.Last="invalid"
     if _,e:=g.Events(m,id,cursor);e!=ErrTextCursor{t.Fatal("foreign cursor",e)}
+    if _,e:=g.Submit(m,id,"new","question",revoked);e!=nil{t.Fatal("pre-execution cancellation did not refund quota",e)}
 }
 
 func TestTextStatePinsSystemRuntime(t *testing.T){

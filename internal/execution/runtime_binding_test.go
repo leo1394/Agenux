@@ -19,16 +19,13 @@ func codexBinding(t *testing.T)(adapter.Profile,agentruntime.RuntimeBinding){
 func TestNamedRuntimeUsesNativeProgram(t *testing.T){
     _,b:=codexBinding(t)
     rt,err:=(TextRuntime{Instance:"codex-main",CodexAuthFile:"/consumer/auth.json"}).bind(b)
-    if err!=nil||rt.Agent!="codex"||rt.Model!=adapter.AstraBaseline||rt.CodexAuthFile!="/consumer/auth.json"||rt.Bundle!=""{t.Fatal("consumer resolution",err)}
+    if err!=nil||rt.Agent!="codex"||rt.Model!=adapter.AstraBaseline||rt.CodexAuthFile!="/consumer/auth.json"{t.Fatal("consumer resolution",err)}
 }
 
 func TestNamedRuntimeRejectsOverridesAndReplacement(t *testing.T){
     n,b:=codexBinding(t)
     original:=TextRuntime{Instance:b.Name}
     for _,change:=range []func(*TextRuntime){
-        func(r *TextRuntime){r.Bundle="/other"},
-        func(r *TextRuntime){r.ManagedRoot="/other"},
-        func(r *TextRuntime){r.BunExecutable="/other"},
         func(r *TextRuntime){r.Instance="another"},
         func(r *TextRuntime){r.Agent="pi"},
     }{
@@ -43,7 +40,7 @@ func TestNamedRuntimeRejectsOverridesAndReplacement(t *testing.T){
     }
     other:=n;other.Executable="/different/codex"
     if _,err=agentruntime.BindingFor("codex-main",testBindingID,997,[]adapter.Profile{n,other});err==nil{t.Fatal("ambiguous native runtime")}
-    if _,_,err=(TextRuntime{Agent:"codex",Bundle:n.Executable}).resolve();err==nil{t.Fatal("standalone Codex accepted")}
+    if _,_,err=(TextRuntime{Agent:"codex"}).resolve();err==nil{t.Fatal("standalone Codex accepted")}
 }
 
 
