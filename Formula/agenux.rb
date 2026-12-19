@@ -1,17 +1,10 @@
 class Agenux < Formula
   desc "Manage remote agent sessions and tasks over SSH"
   homepage "https://github.com/leo1394/agenux"
-  url "https://github.com/leo1394/agenux/archive/refs/tags/v1.0.2.tar.gz"
-  sha256 "4549cce3b280e450d9e96ca591292f875410e539f4a9335deb4445bb1ba63789"
+  url "https://github.com/leo1394/agenux/archive/refs/tags/v1.0.3.tar.gz"
+  sha256 "b820e24f2db2ba7657d78c3f16d5a0081bfa26e8ca091e56537d2dd7b1e9e119"
   license "Apache-2.0"
   head "https://github.com/leo1394/agenux.git", branch: "master"
-
-  bottle do
-    root_url "https://github.com/leo1394/agenux/releases/download/v1.0.2"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe:   "23c1ff62c2c9cb897cfb3d5b41e4e601c19a38017075094f3e532b0d58974284"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "7a6196ee053d4aab6cbaf899291957965bb4a9ea2af34d55543d2747322d5c7e"
-    sha256 cellar: :any,                 x86_64_linux:  "b00bae3fa83b2fbffc38fb6841273def845c335872d98785b6d03db3a0f41ea5"
-  end
 
   depends_on "go" => :build
 
