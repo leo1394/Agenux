@@ -154,6 +154,8 @@ Agenux 在 Agent 所在的主机上实现 [Agent-to-Execution（A2X）协议](ht
 | `/v1/sessions` | Router 为新会话分配服务，查询时汇总当前身份的会话列表 |
 | `/v1/sessions/{sid}/…` | Router 按会话 ID 转给原 Consumer，处理消息、附件、工具调用和 SSE 事件流 |
 
+**可选页面上下文。** 当 `GET /v1/capabilities` 返回 `"app_context": true` 时，应用可以在消息中附带页面快照，例如 `"app_context": {"pane":"logs","focusedService":"api"}`。模型仅在本轮看到这份数据。快照不授予任何权限，应用执行工具前仍需核验实时状态。使用同一幂等键重试时须沿用原快照，更改或移除快照会返回 HTTP 409。
+
 **启动与扩容**
 
 1. 运行 `agenux consumer init`，填写[平台配置](cmd/agenux/gateway.example.json) `gateway.json` 和[服务配置](cmd/agenux/resource.example.json) `resource.json`。每个 Consumer 绑定一个 Agent 实例，使用独立的 SQLite WAL 状态目录。

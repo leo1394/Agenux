@@ -125,5 +125,5 @@ func(v *textInvocation)Complete(ctx context.Context,row *session.TextSession,bin
     if err!=nil{return err}
     if ctx.Err()!=nil||!h.CanSend(b.root,b.instance,row.ID)||len(prepared)>0&&!h.CanReadAttachments(){return ErrIsolation}
     for _,file:=range prepared{if file.Expires<=time.Now().Unix(){return ErrIsolation}}
-    return rt.complete(ctx,stored.Turns,prepared,emit)
+    return rt.complete(ctx,ModelTurns(ctx,stored.Turns),prepared,emit)
 }

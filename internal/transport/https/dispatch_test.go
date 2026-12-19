@@ -43,9 +43,14 @@ func(b *testCLIBroker)Complete(ctx context.Context,row *sessions.TextSession,bin
         if err:=bind("pi","demo");err!=nil{return err}
     }
     if row.Agent!="pi"||row.Model!="demo"{return execution.ErrIsolation}
-    input,err:=adapter.Lookup("pi").PrepareInput(row.Turns,nil);if err!=nil{return err}
+    turns:=execution.ModelTurns(ctx,row.Turns)
+    if row.Turns[0].Input!="first"{return execution.ErrIsolation}
+    if n==1&&row.Turns[0].PageDigest!=""{
+        if !strings.Contains(turns[0].Input,`"pane":"home"`)||!strings.HasSuffix(turns[0].Input,"\nfirst"){return execution.ErrIsolation}
+    }
+    input,err:=adapter.Lookup("pi").PrepareInput(turns,nil);if err!=nil{return err}
     var history []struct{Role,Content string}
-    if json.Unmarshal(input.History,&history)!=nil||len(history)!=2*n-1||history[0].Content!="first"||
+    if json.Unmarshal(input.History,&history)!=nil||len(history)!=2*n-1||history[0].Content!=turns[0].Input||
         n==2&&(history[1].Role!="assistant"||history[1].Content!="answer"||history[2].Content!="second"){return execution.ErrIsolation}
     return emit("answer")
 }
@@ -116,11 +121,15 @@ func testResourceRuntime(t *testing.T,schedule *core.Schedule){
         }
         t.Fatal("turn blocked")
     }
-    first:=post("alice",path,"{\"text\":\"first\"}","one",202);wait(first)
-    if first==""||post("alice",path,"{\"text\":\"first\"}","one",202)!=first{t.Fatal("idempotency")}
+    post("alice",path,`{"text":"first","app_context":{"pane":"home","role":"admin"}}`,"one",400)
+    first:=post("alice",path,`{"text":"first","app_context":{"pane":"home","truncated":false}}`,"one",202);wait(first)
+    if first==""||post("alice",path,`{"text":"first","app_context":{"truncated":false,"pane":"home"}}`,"one",202)!=first{t.Fatal("idempotency")}
+    post("alice",path,`{"text":"first","app_context":{"pane":"other"}}`,"one",409)
+    post("alice",path,`{"text":"first"}`,"one",409)
     second:=post("alice",path,"{\"text\":\"second\"}","two",202);wait(second)
     post("alice",path,"{\"text\":\"third\"}","three",429)
     a,err:=v.inspect(context.Background(),"alice","session:read");if err!=nil{t.Fatal(err)}
+    if c,e:=svc.Capabilities(a.sessions);e!=nil||!c.AppContext{t.Fatal("missing app context capability",e)}
     h,err:=a.sessions.Text(root,id,identity.ReadSession);if err!=nil{t.Fatal(err)}
     events,err:=svc.Events(a.sessions,id,&core.TextCursor{})
     if err!=nil||len(events)!=4||events[3].Kind!="done"||broker.calls.Load()!=2{t.Fatal("persisted events",err)}

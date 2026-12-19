@@ -21,12 +21,12 @@ import (
 )
 
 func TestRouteCapabilityIntersection(t *testing.T){
-    a:=core.Capabilities{ClientTools:true,Upload:true,Media:[]string{"a","b","c"},Modes:map[string]string{"a":"x","b":"y","c":"z"},MaxFiles:8}
-    b:=core.Capabilities{Upload:true,Media:[]string{"a","b"},Modes:map[string]string{"a":"x","b":"z"},MaxFiles:4}
+    a:=core.Capabilities{AppContext:true,ClientTools:true,Upload:true,Media:[]string{"a","b","c"},Modes:map[string]string{"a":"x","b":"y","c":"z"},MaxFiles:8}
+    b:=core.Capabilities{AppContext:true,Upload:true,Media:[]string{"a","b"},Modes:map[string]string{"a":"x","b":"z"},MaxFiles:4}
     intersect(&a,b)
-    if a.ClientTools||!a.Upload||a.MaxFiles!=4||len(a.Media)!=1||a.Media[0]!="a"||len(a.Modes)!=1{t.Fatal("overstated common capabilities")}
+    if !a.AppContext||a.ClientTools||!a.Upload||a.MaxFiles!=4||len(a.Media)!=1||a.Media[0]!="a"||len(a.Modes)!=1{t.Fatal("overstated common capabilities")}
     intersect(&a,core.Capabilities{})
-    if a.Upload||len(a.Media)!=0||len(a.Modes)!=0{t.Fatal("no shared format")}
+    if a.AppContext||a.Upload||len(a.Media)!=0||len(a.Modes)!=0{t.Fatal("no shared format")}
 }
 
 func TestRouteBudget(t *testing.T){

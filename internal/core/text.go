@@ -189,6 +189,14 @@ func(g *TextService)SubmitParts(m sessions.Manager,id,key string,parts []attachm
 }
 
 func(g *TextService)SubmitShared(m sessions.Manager,id,key string,parts []attachment.Part,current func(context.Context)bool,a ToolAccess,b *ToolBinding)(string,error){
+    return g.SubmitWithContext(m,id,key,parts,current,a,b,nil)
+}
+
+func(g *TextService)SubmitWithContext(m sessions.Manager,id,key string,parts []attachment.Part,current func(context.Context)bool,a ToolAccess,b *ToolBinding,rawPage json.RawMessage)(string,error){
+    page,err:=pageSnapshot(rawPage)
+    if err!=nil{return "",ErrTextInput}
+    digest:=""
+    if page!=""{digest=textDigest(id,key,page)}
     input,refs,err:=attachment.Parse(parts)
     if err!=nil||current==nil||!textKey.MatchString(key){return "",ErrTextInput}
     g.mu.Lock();defer g.mu.Unlock()
@@ -206,7 +214,7 @@ func(g *TextService)SubmitShared(m sessions.Manager,id,key string,parts []attach
     }
     for _,item:=range row.Turns{
         if item.Key==key{
-            if item.ToolBinding!=fingerprint||item.Input!=input||!slices.Equal(item.Attachments,refs){return "",sessions.ErrTextBusy}
+            if item.PageDigest!=digest||item.ToolBinding!=fingerprint||item.Input!=input||!slices.Equal(item.Attachments,refs){return "",sessions.ErrTextBusy}
             return item.ID,nil
         }
         if item.Status=="running"{return "",sessions.ErrTextBusy}
@@ -215,9 +223,9 @@ func(g *TextService)SubmitShared(m sessions.Manager,id,key string,parts []attach
     if count>=200{return "",sessions.ErrLimit}
     message,err:=sessions.NewMessageID();if err!=nil{return "",err}
     if _,err=g.resolveFiles(m,id,refs);err!=nil{return "",err}
-    turn:=sessions.TextTurn{ToolBinding:fingerprint,Key:key,ID:message,Input:input,Attachments:refs,Status:"running",
+    turn:=sessions.TextTurn{PageDigest:digest,ToolBinding:fingerprint,Key:key,ID:message,Input:input,Attachments:refs,Status:"running",
         IntentPartition:a.intentPartition(),Submitted:time.Now().Unix()}
-    return g.admit(m,handle,row,count,turn,current,a,b)
+    return g.admit(m,handle,row,count,turn,current,a,b,page)
 }
 
 func(g *TextService)run(job *textJob,row sessions.TextSession,release func()){
