@@ -11,6 +11,7 @@ import (
 type TextTurn struct {
     Key, ID, Input, Output, Status string
     Chunks []string
+    PageDigest string `json:",omitempty"`
     ToolBinding string `json:",omitempty"`
     IntentPartition string `json:",omitempty"`
     Submitted int64 `json:",omitempty"`

@@ -154,6 +154,8 @@ Apps use one HTTPS service URL and create sessions with `{}`. The gateway routes
 | `/v1/sessions` | The Router assigns new sessions and combines session lists for the caller |
 | `/v1/sessions/{sid}/…` | The Router sends messages, attachments, tool calls and SSE requests to the original Consumer |
 
+**Optional page context.** When `GET /v1/capabilities` returns `"app_context": true`, an app can include a snapshot such as `"app_context": {"pane":"logs","focusedService":"api"}` in a message. The model sees this data only for the current turn. It grants no permissions. Check live state before executing tools. Reuse the original snapshot when retrying with the same idempotency key. Changing or removing it returns HTTP 409.
+
 **Setup and scaling**
 
 1. Run `agenux consumer init` and fill in [gateway.json](cmd/agenux/gateway.example.json) and [resource.json](cmd/agenux/resource.example.json). Each Consumer binds to one agent instance and has its own SQLite WAL state directory.

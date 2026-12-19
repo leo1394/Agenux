@@ -3,6 +3,7 @@ package core
 import (
     "agenux-cli/internal/adapter"
     "agenux-cli/internal/consumerstats"
+    "agenux-cli/internal/execution"
     "agenux-cli/internal/identity"
     "agenux-cli/internal/scheduler"
     "agenux-cli/internal/session"
@@ -28,6 +29,7 @@ type textJob struct{
     handle session.TextHandle
     ctx context.Context
     cancel context.CancelFunc
+    page string
     partition string
     current func(context.Context)bool
     channel *hostChannel
@@ -41,16 +43,16 @@ type textJob struct{
     epoch,written int
 }
 
-func(g *TextService)admit(m session.Manager,h session.TextHandle,row session.TextSession,count int,t session.TextTurn,current func(context.Context)bool,a ToolAccess,b *ToolBinding)(string,error){
+func(g *TextService)admit(m session.Manager,h session.TextHandle,row session.TextSession,count int,t session.TextTurn,current func(context.Context)bool,a ToolAccess,b *ToolBinding,page string)(string,error){
     tenant,app:=m.ConsumerPartition()
     if tenant==""||app==""||m.Owner()==""{return "",session.ErrNotFound}
     limits:=g.limits
     cfg:=limits.Scheduler
     if cfg.Drain{return "",session.ErrState}
     raw,_:=json.Marshal(b)
-    size:=len(t.Input)+len(raw)+len(t.Attachments)*64
+    size:=len(t.Input)+len(page)+len(raw)+len(t.Attachments)*64
     if g.pending>=cfg.MaxPending||size>cfg.MaxPendingBytes-g.pendingBytes{return "",session.ErrLimit}
-    j:=&textJob{service:g,manager:m,handle:h,current:current,start:time.Now()}
+    j:=&textJob{page:page,service:g,manager:m,handle:h,current:current,start:time.Now()}
     j.class.Keys=[3]string{textDigest("tenant",tenant),textDigest("app",tenant,app),m.Owner()}
     j.class.Cost=1+size/8192
     j.class.TenantWeight=cfg.TenantWeights[tenant]
@@ -197,7 +199,7 @@ func(j *textJob)execute(ctx context.Context,stub *session.TextSession,bind func(
     from:="queued";if j.epoch!=0{from="ready"}
     if ctx.Err()!=nil{return ctx.Err()}
     if err=j.beginStep(t.ID,from);err!=nil{return err}
-    return v.Complete(ctx,&row,func(agent,model string)error{
+    return v.Complete(execution.WithAppContext(ctx,j.page),&row,func(agent,model string)error{
         if err:=bind(agent,model);err!=nil{return err}
         row.Agent,row.Model=agent,model
         return nil

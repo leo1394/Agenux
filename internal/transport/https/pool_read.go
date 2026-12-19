@@ -47,6 +47,7 @@ func(h *router)read(ctx context.Context,r *http.Request,t *target,a *authorizati
 // The original capability call has no SID. Only advertise features that
 // work for every eligible service, including sessions still draining.
 func intersect(c *core.Capabilities,b core.Capabilities){
+    c.AppContext=c.AppContext&&b.AppContext
     c.ClientTools=c.ClientTools&&b.ClientTools
     c.Upload=c.Upload&&b.Upload
     c.Read=c.Read&&b.Read
