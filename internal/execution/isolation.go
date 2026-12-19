@@ -128,7 +128,7 @@ func parseIsolation(data []byte)(isolationDocument,error){
                 if value!=filepath.Join(n.DataRoot,p.Principal,dir.Directory){return d,ErrIsolation}
                 continue
             }
-            switch key{case "HOME":if value!=p.Home{return d,ErrIsolation};case "TERM":if value!="xterm-256color"{return d,ErrIsolation};case "LANG","LC_ALL":if value!="C"&&value!="C.UTF-8"&&value!="en_US.UTF-8"{return d,ErrIsolation};case "PATH":if value!="/usr/bin:/bin"{return d,ErrIsolation};case "HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy":if !validExecutionProxy(value){return d,ErrIsolation};default:return d,ErrIsolation}
+            switch key{case "HOME":if value!=p.Home{return d,ErrIsolation};case "TERM":if value!="xterm-256color"{return d,ErrIsolation};case "LANG","LC_ALL":if value!="C"&&value!="C.UTF-8"&&value!="en_US.UTF-8"{return d,ErrIsolation};case "PATH":if value!="/usr/bin:/bin"{return d,ErrIsolation};case "HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy":if !ValidExecutionProxy(value){return d,ErrIsolation};default:return d,ErrIsolation}
         }
         if !seen["HOME"]||def.ConfigKey!=""&&!seen[def.ConfigKey]{return d,ErrIsolation}
         sources:=map[string]bool{};if len(p.History)>128{return d,ErrIsolation};for _,source:=range p.History{if adapter.ValidateHistorySource(source)!=nil||source.Principal!=p.Principal||source.Type!=n.Type||sources[source.ID]{return d,ErrIsolation};sources[source.ID]=true}
@@ -146,7 +146,7 @@ func parseIsolation(data []byte)(isolationDocument,error){
 // Proxies are explicit administrator policy, never inherited from a login shell.
 // Reject credentials and URL decorations so the setting cannot carry secrets or
 // inject unrelated runtime options. TLS verification remains enabled.
-func validExecutionProxy(value string)bool{
+func ValidExecutionProxy(value string)bool{
     if len(value)>2048||strings.ContainsAny(value," \t\r\n"){return false}
     proxy,err:=url.Parse(value);if err!=nil||proxy.Opaque!=""||proxy.User!=nil||proxy.Hostname()==""||proxy.Path!=""||proxy.RawQuery!=""||proxy.ForceQuery||proxy.Fragment!=""{return false}
     if proxy.Scheme!="http"&&proxy.Scheme!="https"{return false}

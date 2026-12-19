@@ -18,7 +18,13 @@ class Managed(unittest.TestCase):
         exec(code, m)
         m.update(management=root / "management", units=root / "units", sshd=root / "sshd",
                  discovery=root / "drop", trusted=lambda p: p, run=self.run_command,
-                 ctl=self.ctl, verify=lambda *a: None, restart=self.restart)
+                 ctl=self.ctl, verify=lambda *a: None, restart=self.restart,
+                 consumers=lambda release: {}, consumer_ctl=self.consumer_ctl,
+                 check_consumer=self.check_consumer)
+        self.running = {}
+        self.calls = []
+        self.block = self.broken = None
+        m["time"] = type("Clock", (), {"sleep": staticmethod(lambda delay: None)})
         self.restarts = []
         self.busy = self.fail = False
         self.old, self.new = root / "1.0.0", root / "1.0.1"
@@ -90,6 +96,95 @@ class Managed(unittest.TestCase):
     def upgrade(self):
         plan = self.m["plan"](self.old, self.new)
         self.m["apply"](self.old, self.new, *plan, self.backup)
+
+    def pool(self):
+        self.worker = ("private.service", 4242, False)
+        self.router = ("router.service", 1234, True)
+        self.running = {self.worker: "101", self.router: "102"}
+        self.pid = 102
+        self.m["consumers"] = lambda release: dict(self.running)
+
+    def consumer_ctl(self, service, *args):
+        release = (self.root / "current").resolve()
+        if args[0] == "show":
+            return self.running[service]
+        self.calls.append((args[0], service, release))
+        if args[0] == "stop":
+            self.running.pop(service, None)
+        else:
+            self.pid += 1
+            self.running[service] = str(self.pid)
+
+    def check_consumer(self, service, pid, release, idle):
+        self.assertEqual(self.running[service], pid)
+        self.assertEqual((self.root / "current").resolve(), release)
+        if idle and service == self.block:
+            raise RuntimeError("pending task")
+        if release == self.new and service == self.broken:
+            return "changed"
+        return service[0]
+
+    def test_unified(self):
+        self.pool()
+        self.upgrade()
+        self.assertEqual(self.calls, [("stop", self.router, self.old), ("stop", self.worker, self.old),
+                                      ("start", self.worker, self.new), ("start", self.router, self.new)])
+        self.assertEqual(len(json.loads((self.backup / "manifest.json").read_bytes())["consumers"]), 2)
+
+    def test_consumer_failure_restores_a2x_and_consumers(self):
+        self.pool()
+        self.broken = self.router
+        with self.assertRaisesRegex(RuntimeError, "configuration or state changed"):
+            self.upgrade()
+        self.assertEqual(self.restarts, [self.new, self.old])
+        self.assertEqual(self.calls[-2:], [("start", self.worker, self.old), ("start", self.router, self.old)])
+        self.assertEqual(self.m["sshd"].read_text(), self.ssh)
+        self.assertEqual((self.root / "current").resolve(), self.old)
+
+    def test_a2x_failure_restores_consumers(self):
+        self.pool()
+        self.fail = True
+        with self.assertRaisesRegex(RuntimeError, "startup failed"):
+            self.upgrade()
+        self.assertEqual(self.calls[-2:], [("start", self.worker, self.old), ("start", self.router, self.old)])
+
+    def test_busy_consumer(self):
+        self.pool()
+        self.block = self.worker
+        with self.assertRaisesRegex(RuntimeError, "pending task"):
+            self.upgrade()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.restarts, [])
+
+    def test_manager_scope(self):
+        unit = self.m["consumer_unit"]
+        self.assertEqual(unit("/system.slice/other.service", 123), ("other.service", 123, False))
+        self.assertEqual(unit("/user.slice/user@123.service/app.slice/web.service", 123),
+                         ("web.service", 123, True))
+        for path, uid in [("/user@999.service/web.service", 123), ("/bad.scope", 123),
+                          ("/--now.service", 123), ("/web.service", 0)]:
+            with self.assertRaises(RuntimeError):
+                unit(path, uid)
+
+    def test_download_proxy(self):
+        from unittest.mock import patch
+        proxy = "http://127.0.0.1:7890"
+        calls = []
+        def download(*args, env):
+            self.assertEqual(args[:2], ("/usr/bin/curl", "-q"))
+            self.assertEqual(env["https_proxy"], proxy)
+            self.assertNotIn("https_proxy", os.environ)
+            calls.append(args[-1].split("/")[-1])
+            if len(calls) == 1:
+                args[-2].write_text("0" * 64 + "  agenux_1.0.1_linux_amd64.tar.gz\n")
+            else:
+                args[-2].write_bytes(b"invalid")
+        self.m["run"] = download
+        with patch.dict(os.environ, https_proxy=proxy):
+            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                self.m["stage_release"](self.root, "1.0.1", "amd64")
+            self.assertNotIn("https_proxy", os.environ)
+        self.assertEqual(calls, ["SHA256SUMS", "agenux_1.0.1_linux_amd64.tar.gz"])
 
     def test_success(self):
         self.upgrade()

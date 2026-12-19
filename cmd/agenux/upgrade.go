@@ -10,6 +10,7 @@ import (
     "os/exec"
     "path/filepath"
     "regexp"
+    "strconv"
     "strings"
     "runtime"
     "syscall"
@@ -17,8 +18,20 @@ import (
 
 func upgradeCLI(self string,args []string) error {
     if len(args)==1 && (args[0]=="--help" || args[0]=="-h") {
-        fmt.Println("Usage: agenux upgrade\nUpgrade the installed CLI via Homebrew, the Linux installer or the managed Linux A2X deployment.")
+        fmt.Println("Usage: agenux upgrade\nUpgrade the installed CLI and managed Linux A2X and HTTPS services. Drain sessions and tasks first.")
         return nil
+    }
+    if len(args)==1&&args[0]=="--bootstrap"{
+        // A verified new release can perform the first unified upgrade when
+        // the installed binary predates Consumer support.
+        if runtime.GOOS!="linux"||os.Geteuid()!=0||execution.ValidateAdministratorPath(self,false)!=nil{return errors.New("bootstrap requires a trusted administrator installation")}
+        root:="/usr/local/lib/agenux"
+        active,err:=filepath.EvalSymlinks(filepath.Join(root,"current","bin","agenux"))
+        if err!=nil{return err}
+        release:=filepath.Dir(filepath.Dir(active))
+        if filepath.Dir(release)!=root{return errors.New("unexpected active installation")}
+        if _,err=os.Stat("/var/lib/agenux-deployment");err!=nil{return err}
+        return upgradeLinux(root,release,active,version)
     }
     if len(args)!=0 {return errors.New("usage: agenux upgrade")}
     resolved,err:=filepath.EvalSymlinks(self)
@@ -42,14 +55,19 @@ func upgradeCLI(self string,args []string) error {
     }else if filepath.Base(root)=="agenux" && filepath.Base(filepath.Dir(root))=="lib" {
         current,err:=filepath.EvalSymlinks(filepath.Join(root,"current","bin","agenux"))
         if err!=nil || current!=resolved{return errors.New("run upgrade from the active installation")}
-        return upgradeLinux(root,release,resolved)
+        return upgradeLinux(root,release,resolved,"")
     }else{return errors.New("source or unmanaged installation: update and rebuild using the original installation method")}
     cmd.Stdin,cmd.Stdout,cmd.Stderr=os.Stdin,os.Stdout,os.Stderr
     return cmd.Run()
 }
 
 //go:embed upgrade_managed.py
-var managedUpgrade string
+var managedTransaction string
+
+//go:embed upgrade_consumer.py
+var consumerProbe string
+
+var managedUpgrade="consumer_probe = "+strconv.Quote(consumerProbe)+"\n"+managedTransaction
 
 var installedRelease=regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)(-[a-f0-9]{64})?$`)
 var stableTag=regexp.MustCompile(`^https://github\.com/leo1394/(?i:agenux)/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)$`)
@@ -71,7 +89,37 @@ func systemCommand(path string,args ...string)*exec.Cmd{
     return c
 }
 
-func upgradeLinux(root,release,self string)error{
+func upgradeProxyEnv(privileged bool,path string)([]string,error){
+    var env []string
+    if !privileged{
+        for _,key:=range []string{"https_proxy","HTTPS_PROXY","all_proxy","ALL_PROXY","no_proxy","NO_PROXY"}{
+            if value:=os.Getenv(key);value!=""{env=append(env,key+"="+value)}
+        }
+        return env,nil
+    }
+    // Even when sudo preserves the caller's environment, root only uses
+    // an administrator-owned proxy for discovery and release downloads.
+    info,err:=os.Lstat(path)
+    if os.IsNotExist(err){return nil,nil}
+    if err!=nil{return nil,err}
+    if info.Size()>2049||execution.ValidateAdministratorPath(path,false)!=nil{return nil,fmt.Errorf("unsafe upgrade proxy file: %s",path)}
+    data,err:=os.ReadFile(path);if err!=nil{return nil,err}
+    return parseUpgradeProxy(path,string(data))
+}
+
+func parseUpgradeProxy(path,data string)([]string,error){
+    proxy:=strings.TrimSuffix(data,"\n")
+    if !execution.ValidExecutionProxy(proxy)||strings.ContainsAny(proxy,"\x00#"){return nil,fmt.Errorf("invalid upgrade proxy in %s",path)}
+    return []string{"https_proxy="+proxy},nil
+}
+
+func latestReleaseCommand(proxy []string)*exec.Cmd{
+    check:=systemCommand("/usr/bin/curl","-q","-fsSL","--proto","=https","--proto-redir","=https","--connect-timeout","10","--max-time","30","--retry","1","--retry-max-time","30","-o","/dev/null","-w","%{url_effective}","https://github.com/leo1394/agenux/releases/latest")
+    check.Env=append(check.Env,proxy...)
+    return check
+}
+
+func upgradeLinux(root,release,self,bootstrap string)error{
     parts:=installedRelease.FindStringSubmatch(filepath.Base(release))
     if runtime.GOOS!="linux"||parts==nil||self!=filepath.Join(release,"bin","agenux"){return errors.New("unrecognized Linux installation")}
     info,err:=os.Stat(root);if err!=nil{return err}
@@ -86,13 +134,14 @@ func upgradeLinux(root,release,self string)error{
         cmd=exec.Command("bash",script,"--prefix",prefix)
     }else{
         if execution.ValidateAdministratorPath(self,false)!=nil{return errors.New("unsafe system installation path")}
+        proxy,err:=upgradeProxyEnv(os.Geteuid()==0,"/etc/agenux/upgrade-proxy")
+        if err!=nil{return err}
         // Repeat discovery after sudo. No user-provided archive, URL or
         // configuration is accepted by the privileged process.
-        check:=systemCommand("/usr/bin/curl","-q","-fsSL","--proto","=https","--proto-redir","=https","--max-time","30","-o","/dev/null","-w","%{url_effective}","https://github.com/leo1394/agenux/releases/latest")
-        check.Stderr=os.Stderr
-        out,e:=check.Output();if e!=nil{return fmt.Errorf("check latest Agenux release: %w",e)}
+        out,e:=latestReleaseCommand(proxy).Output();if e!=nil{return fmt.Errorf("check latest Agenux release: %w (check GitHub connectivity and proxy settings)",e)}
         tag:=stableTag.FindStringSubmatch(string(out))
         if tag==nil{return errors.New("unexpected GitHub release URL")}
+        if bootstrap!=""&&tag[1]!=bootstrap{return errors.New("bootstrap binary must match the latest stable release")}
         if !newerCLI(parts[1],tag[1]){fmt.Printf("Agenux %s is current or newer than %s.\n",parts[1],tag[1]);return nil}
         if os.Geteuid()!=0{
             fmt.Printf("Upgrade system installation %s from %s to %s (administrator privileges required).\n",prefix,parts[1],tag[1])
@@ -108,6 +157,7 @@ func upgradeLinux(root,release,self string)error{
                 if execution.ValidateAdministratorPath(script,false)!=nil{return errors.New("unsafe system installer")}
                 cmd=systemCommand("/bin/bash",script,"--prefix",prefix)
             }
+            cmd.Env=append(cmd.Env,proxy...)
         }
     }
     cmd.Stdin,cmd.Stdout,cmd.Stderr=os.Stdin,os.Stdout,os.Stderr

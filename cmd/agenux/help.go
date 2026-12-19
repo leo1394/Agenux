@@ -36,11 +36,11 @@ var helpPages=map[string]helpPage{
             {"installation","Manage a system installation with a pinned plan.","[command]"},
             {},
             {"help","Show help for a command.","[command] [subcommand]"},
-            {"upgrade","Upgrade the CLI and any managed Linux A2X deployment.",""},
+            {"upgrade","Upgrade the CLI and managed Linux A2X and HTTPS services.",""},
             {"version","Print the CLI version, release date and repository.",""},
         },
     },
-    "upgrade":{note:"Run as the installation owner. Linux system upgrades request sudo when\nneeded. Drain A2X sessions first. Separate HTTPS services stay unchanged."},
+    "upgrade":{note:"Run as the installation owner. Linux system upgrades request sudo when\nneeded. Drain A2X and HTTPS sessions and tasks before upgrading."},
     "agent":{examples:[]string{"agenux --instance codex-main agent","agenux agent -- --help"}},
     "instances":{
         examples:[]string{"sudo agenux instances","agenux instances --json --accessible","agenux instances --user"},

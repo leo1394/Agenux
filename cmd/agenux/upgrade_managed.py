@@ -25,9 +25,9 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(*args):
+def run(*args, env=None):
     result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, timeout=190)
+                            stderr=subprocess.PIPE, timeout=190, env=env)
     require(result.returncode == 0, "Command failed: " + " ".join(map(str, args[:2])))
     return result.stdout
 
@@ -66,24 +66,26 @@ def sync(directory):
         os.close(fd)
 
 
-def fetch(url, path):
+def fetch(url, path, env):
     run("/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
         "--connect-timeout", "15", "--max-time", "180", "--max-filesize", "134217728",
-        "-o", path, url)
+        "-o", path, url, env=env)
 
 
 def stage_release(root, version, arch):
+    download_env = os.environ.copy()
+    os.environ.pop("https_proxy", None)
     asset = f"agenux_{version}_linux_{arch}.tar.gz"
     url = f"https://github.com/leo1394/agenux/releases/download/v{version}/"
     target = root / version
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         archive = Path(tmp) / asset
         sums = Path(tmp) / "SHA256SUMS"
-        fetch(url + "SHA256SUMS", sums)
+        fetch(url + "SHA256SUMS", sums, download_env)
         matches = [line.split()[0] for line in sums.read_text().splitlines()
                    if len(line.split()) == 2 and line.split()[1] == asset]
         require(len(matches) == 1 and re.fullmatch("[a-f0-9]{64}", matches[0]), "Invalid release checksums")
-        fetch(url + asset, archive)
+        fetch(url + asset, archive, download_env)
         require(digest(archive.read_bytes()) == matches[0], "Release checksum mismatch")
         stage = Path(tmp) / "release"
         stage.mkdir()
@@ -199,6 +201,114 @@ def idle(sockets):
         require(path.encode() not in active, "Active A2X connections, drain before upgrading")
 
 
+def as_owner(uid, *args):
+    require(uid > 0, "Expected an unprivileged Consumer")
+    account = pwd.getpwuid(uid)
+    return run("runuser", "-u", account.pw_name, "--", "/usr/bin/env", "-i",
+               "PATH=/usr/bin:/bin", "LC_ALL=C", f"XDG_RUNTIME_DIR=/run/user/{uid}", *args)
+
+
+def consumer_ctl(service, *args):
+    unit, uid, user = service
+    if user:
+        return as_owner(uid, "/usr/bin/systemctl", "--user", *args, unit).decode().strip()
+    return ctl(*args, unit)
+
+
+def consumer_unit(group, uid):
+    parts = group.split("/")
+    unit = parts[-1]
+    require(uid > 0 and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*\.service", unit),
+            "Run each Consumer in a dedicated non-root systemd service")
+    user = f"user@{uid}.service" in parts
+    require(user or not any(p.startswith("user@") for p in parts), "Unexpected Consumer manager")
+    return unit, uid, user
+
+
+def consumer_process(pid, release):
+    proc = Path("/proc") / pid
+    require(os.path.samefile(proc / "exe", release / "bin/agenux"), f"Wrong Consumer binary (PID {pid})")
+    args = (proc / "cmdline").read_bytes().split(b"\0")
+    shared = release.parent.parent.parent / "bin/agenux"
+    current = release.parent / "current/bin/agenux"
+    require(args[0] in (os.fsencode(shared), os.fsencode(current)) and
+            args[1:3] in ([b"consumer", b"start"], [b"consumer", b"serve"], [b"consumer", b"router"]),
+            f"Use {shared} consumer start, serve or router in systemd (PID {pid})")
+    groups = (proc / "cgroup").read_text().splitlines()
+    group = next((line.split(":", 2)[2] for line in groups if ":name=systemd:" in line), None)
+    if not group:
+        group = next((line[3:] for line in groups if line.startswith("0::")), "")
+    return consumer_unit(group, proc.stat().st_uid)
+
+
+def consumers(release):
+    result = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if (proc / "comm").read_text(errors="replace").strip() not in ("agenux", "agenux-resource"):
+                continue
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if len(args) < 3 or args[1] != b"consumer" or args[2] not in (b"start", b"serve", b"router"):
+            continue
+        require(os.readlink(proc / "exe") == str(release / "bin/agenux"),
+                f"Independent or stale HTTPS Consumer (PID {proc.name}): migrate to the shared binary first")
+        service = consumer_process(proc.name, release)
+        require(service not in result, "Multiple Consumer parents in one unit")
+        result[service] = (args[2] != b"serve", proc.name)
+    return {service: value[1] for service, value in sorted(result.items(), key=lambda item: item[1])}
+
+
+def check_consumer(service, pid, release, idle):
+    unit, uid, user = service
+    require(pid.isdecimal() and pid != "0" and consumer_process(pid, release) == service,
+            f"Unexpected Consumer process: {unit}")
+    require(consumer_ctl(service, "show", "-p", "MainPID", "--value") == pid,
+            f"Consumer must be the main process: {unit}")
+    if not user:
+        owner = consumer_ctl(service, "show", "-p", "User", "--value")
+        require(owner in (str(uid), pwd.getpwuid(uid).pw_name), f"Consumer owner changed: {unit}")
+    command = consumer_ctl(service, "show", "-p", "ExecStart", "--value")
+    require(any(command.startswith("{ path=" + str(path) + " ;") for path in
+                (release.parent.parent.parent / "bin/agenux", release.parent / "current/bin/agenux")),
+            f"Expected shared ExecStart for {unit}")
+    try:
+        result = as_owner(uid, "/usr/bin/python3", "-I", "-S", "-c", consumer_probe,
+                          pid, release / "bin/agenux", "idle" if idle else "ready").strip()
+    except RuntimeError as error:
+        raise RuntimeError(f"Check {unit} health, configuration and pending connections/tasks") from error
+    require(re.fullmatch(b"[a-f0-9]{64}", result), f"Invalid Consumer check: {unit}")
+    return result.decode()
+
+
+def inspect_consumers(release):
+    return {service: check_consumer(service, pid, release, True)
+            for service, pid in consumers(release).items()}
+
+
+def start_consumers(release, expected):
+    # Start workers before exposing a separately deployed Router.
+    failed = []
+    for service in expected:
+        try:
+            consumer_ctl(service, "start")
+        except Exception:
+            failed.append(service[0])
+    require(not failed, "Failed to start Consumers: " + ", ".join(failed))
+    for attempt in range(30):
+        try:
+            for service, fingerprint in expected.items():
+                pid = consumer_ctl(service, "show", "-p", "MainPID", "--value")
+                require(check_consumer(service, pid, release, False) == fingerprint,
+                        "Consumer configuration or state changed: " + service[0])
+            return
+        except (RuntimeError, OSError):
+            if attempt == 29:
+                raise
+            time.sleep(1)
+
+
 probe = r"""
 import json,socket,sys
 with socket.socket(socket.AF_UNIX) as s:
@@ -264,11 +374,21 @@ def apply(old, new, before, after, services, sockets, backup):
         atomic(backup / str(index), data)
         manifest[str(path)] = dict(index=index, mode=stat.S_IMODE(st.st_mode),
                                    before=digest(data), after=digest(after[path]))
-    atomic(backup / "manifest.json", encode(dict(old=str(old), new=str(new), files=manifest)))
+    https = inspect_consumers(old)
+    for unit, uid, user in https:
+        print(f"HTTPS {unit} (uid {uid}) preflight OK", flush=True)
+    atomic(backup / "manifest.json", encode(dict(old=str(old), new=str(new), files=manifest,
+           consumers=[dict(unit=k[0], uid=k[1], user=k[2], fingerprint=v) for k, v in https.items()])))
     require((old.parent / "current").resolve(strict=True) == old, "Active installation changed")
     idle(sockets)
     changed = []
+    stopped = {}
     try:
+        require(inspect_consumers(old) == https, "Consumer inventory changed")
+        for service in reversed(https):
+            stopped[service] = https[service]
+            consumer_ctl(service, "stop")
+        require(not consumers(old), "A Consumer started during upgrade")
         for path, data in after.items():
             require(path.read_bytes() == before[path], f"Changed during upgrade: {path}")
             changed.append(path)
@@ -276,17 +396,31 @@ def apply(old, new, before, after, services, sockets, backup):
         idle(sockets)
         restart(new, services, sockets, ssh_unit)
         switch(new)
+        start_consumers(new, https)
+        require(consumers(new).keys() == https.keys(), "Unexpected Consumer inventory")
         verify(new, services, sockets)
     except BaseException:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)
-        if changed:
+        if changed or stopped:
             print("Restoring previous deployment from", backup, flush=True)
+            failures = []
+            for service in stopped:
+                try:
+                    consumer_ctl(service, "stop")
+                except Exception:
+                    failures.append(service[0])
             for path in reversed(changed):
                 require(path.read_bytes() in (before[path], after[path]), f"Independent change: {path}")
                 atomic(path, before[path], manifest[str(path)]["mode"])
-            switch(old)
-            restart(old, services, sockets, ssh_unit)
+            if changed:
+                switch(old)
+            try:
+                if changed:
+                    restart(old, services, sockets, ssh_unit)
+            finally:
+                start_consumers(old, {s: https[s] for s in https if s in stopped})
+            require(not failures, "Check Consumer rollback: " + ", ".join(failures))
             print("Rollback verified", flush=True)
         raise
 
