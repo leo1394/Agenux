@@ -27,7 +27,10 @@ func TestFixedTaskHelper(t *testing.T){
     case "json":var r FixedTaskRequest;if json.NewDecoder(os.Stdin).Decode(&r)!=nil{os.Exit(2)};if os.Getenv("AGENUX_SYNTHETIC_INHERITED_SECRET")!=""{os.Exit(3)};fmt.Printf(`{"parts":[{"text":%q}],"usage":{"output":2}}`,r.Text)
     case "overflow":io.WriteString(os.Stderr,strings.Repeat("x",262145))
     case "invalid":fmt.Print(`{"parts":[{"text":"one","url":"https://example.invalid"}]}`)
-    case "wait":os.WriteFile(os.Args[marker+2],[]byte(strconv.Itoa(os.Getpid())),0600);for{time.Sleep(time.Second)}
+    case "wait":
+        path:=os.Args[marker+2]
+        if os.WriteFile(path+".tmp",[]byte(strconv.Itoa(os.Getpid())),0600)!=nil||os.Rename(path+".tmp",path)!=nil{os.Exit(2)}
+        for{time.Sleep(time.Second)}
     case "text":fmt.Print("synthetic text")
     };os.Exit(0)
 }
