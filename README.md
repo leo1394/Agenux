@@ -238,10 +238,12 @@ Use `agenux --help` to list commands and `agenux COMMAND --help` for details. To
 | `agenux consumer router --config FILE` | Start the shared entry point for one or more Consumers. |
 | `agenux consumer serve --config FILE` | Start one Consumer behind the Router by default. Configure a separate OAuth issuer for login and token lifecycle. |
 | `agenux version` / `agenux --version` / `agenux -v` | Show the CLI version, release date and repository URL |
-| `agenux upgrade` | Upgrade the CLI using its owning Homebrew formula or standalone Linux installer |
+| `agenux upgrade` | Upgrade the active Homebrew, standalone Linux or system-managed Linux A2X installation |
 | `agenux help [command]` | Show CLI help or open a command page, e.g. `agenux help consumer` or `agenux consumer --help`. |
 
-**Automatic upgrades are enabled by default for production instances.** Deploy the updated service and broker first. Each supervisor checks about one minute after startup and every six hours thereafter. A release must pass integrity and compatibility checks before activation. Running terminals and pinned tasks retain their versions. Major semantic version changes require offline migration.
+**Agenux upgrades.** Run `agenux upgrade` as the installation owner. Homebrew and user-prefix Linux installs use their own updater. For root-owned Linux installs the CLI checks the latest version before requesting sudo. Managed A2X upgrades require Python 3, curl, systemd and OpenSSH. Drain sessions and tasks first. The updater checks pinned files, backs up registrations, restarts the managed services and verifies their handshakes. A failed switch triggers rollback. Separately installed HTTPS processes have their own deployment lifecycle. Managed binaries through 1.0.1 need a one-time administrator rollout to acquire this updater.
+
+**Automatic Agent runtime upgrades are enabled by default for production instances.** Deploy the updated service and broker first. Each supervisor checks about one minute after startup and every six hours thereafter. A release must pass integrity and compatibility checks before activation. Running terminals and pinned tasks retain their versions. Major semantic version changes require offline migration.
 
 An explicit version upgrade or a rollback pauses automatic upgrades. Run `sudo agenux --instance NAME runtime auto on` to resume, or `sudo agenux --instance NAME runtime upgrade` to check and upgrade now. Pi requirements pins still apply. DeepSeek Harness follows the upstream `latest` tag, which can include release candidates. ZCode uses administrator-supplied local releases. See [installation requirements and channels](AGENT-ADAPTERS.md#managed-cli-releases).
 
