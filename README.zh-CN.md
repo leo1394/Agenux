@@ -238,10 +238,12 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux consumer router --config FILE` | 启动一个或多个 Consumer 共用的路由入口。 |
 | `agenux consumer serve --config FILE` | 启动单个 Consumer，默认接入 Router。登录、发令牌、刷新和撤销由独立 OAuth 授权服务负责。 |
 | `agenux version` / `agenux --version` / `agenux -v` | 显示 CLI 版本、发布日期及项目地址 |
-| `agenux upgrade` | 通过所属 Homebrew Formula 或 Linux 独立安装器升级 CLI |
+| `agenux upgrade` | 升级当前 Homebrew、Linux 独立安装或系统托管的 Linux A2X 服务 |
 | `agenux help [command]` | 显示 CLI 帮助。用 `agenux help consumer` 或 `agenux consumer --help` 查看具体命令。 |
 
-**系统实例默认自动升级**。部署新版 Agenux 服务和执行器后，服务启动约一分钟后首次检查，此后每六小时检查一次。仅在校验和兼容性探测通过后切换版本。正在运行的终端、已绑定的任务继续使用原版本。语义化版本跨主版本升级需离线迁移。
+**升级 Agenux。** 使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。Linux 系统安装先检查新版本，需要提权时才调用 sudo。系统托管的 A2X 升级依赖 Python 3、curl、systemd 和 OpenSSH。请先排空会话与任务。升级程序校验文件摘要、备份注册信息、重启托管服务并验证握手，切换失败时回滚。独立安装的 HTTPS 服务单独更新。1.0.1 及更早的托管版本需先由管理员部署一次带新版升级器的程序。
+
+**系统实例默认自动升级 Agent 运行时**。部署新版 Agenux 服务和执行器后，服务启动约一分钟后首次检查，此后每六小时检查一次。仅在校验和兼容性探测通过后切换版本。正在运行的终端、已绑定的任务继续使用原版本。语义化版本跨主版本升级需离线迁移。
 
 指定版本升级或回滚后会暂停自动升级。使用 `sudo agenux --instance NAME runtime auto on` 恢复，使用 `sudo agenux --instance NAME runtime upgrade` 立即检查升级。Pi 清单中的固定版本仍生效。DeepSeek Harness 跟随官方 `latest`，可能包含 RC。ZCode 从管理员维护的本地校验包更新。详见[安装条件和更新源](AGENT-ADAPTERS.md#managed-cli-releases)。
 
