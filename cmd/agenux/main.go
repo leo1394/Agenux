@@ -22,7 +22,7 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "1.0.0"
+var version = "1.0.1"
 var versionDate = "2026-12-19"
 const repositoryURL = "https://github.com/leo1394/agenux"
 

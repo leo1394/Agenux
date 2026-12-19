@@ -144,12 +144,12 @@ func(g *gateway)list(w http.ResponseWriter,r *http.Request,a authorization){
 func(g *gateway)send(w http.ResponseWriter,r *http.Request,a authorization){
     id:=r.PathValue("id")
     if !validID.MatchString(id){w.WriteHeader(404);return}
-    var input struct{Text *string;Parts []attachment.Part;Binding *core.ToolBinding `json:"tool_binding"`}
+    var input struct{Text *string;Parts []attachment.Part;Page json.RawMessage `json:"app_context"`;Binding *core.ToolBinding `json:"tool_binding"`}
     key:=r.Header.Get("Idempotency-Key")
     if !parse(r,&input)||len(r.Header.Values("Idempotency-Key"))!=1||(input.Text==nil)==(input.Parts==nil){w.WriteHeader(400);return}
     if input.Text!=nil{input.Parts=[]attachment.Part{{Type:"text",Text:*input.Text}}}
     if (input.Binding!=nil)!=(r.Header.Get("Agenux-Tools")=="1"){w.WriteHeader(400);return}
-    message,err:=g.service.SubmitShared(a.sessions,id,key,input.Parts,func(ctx context.Context)bool{return g.auth.current(ctx,a)},a.tools(),input.Binding)
+    message,err:=g.service.SubmitWithContext(a.sessions,id,key,input.Parts,func(ctx context.Context)bool{return g.auth.current(ctx,a)},a.tools(),input.Binding,input.Page)
     if err==sessions.ErrLimit{consumerstats.Rejected.Add(1);w.Header().Set("Retry-After","2")}
     if err!=nil{w.WriteHeader(textStatus(err));return}
     reply(w,202,map[string]string{"id":message})

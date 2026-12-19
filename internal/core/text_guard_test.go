@@ -49,7 +49,7 @@ func(v *guardInvocation)Close(){}
 func(v *guardInvocation)Complete(ctx context.Context,row *session.TextSession,bind func(string,string)error,emit func(string)error)error{
     if v.tools==nil{return errors.New("missing binding")}
     if err:=bind("codex",adapter.AstraBaseline);err!=nil{return err}
-    data,err:=adapter.Lookup("codex").PrepareInput(row.Turns,v.files)
+    data,err:=adapter.Lookup("codex").PrepareInput(execution.ModelTurns(ctx,row.Turns),v.files)
     if err!=nil{return err}
     req:=httptest.NewRequest("POST","/v1/responses",strings.NewReader(`{"model":"`+adapter.AstraBaseline+`","stream":true,"input":"placeholder","tools":[{"name":"untrusted"}]}`))
     req.Header.Set("Authorization","Bearer fixture")
@@ -85,7 +85,7 @@ func(v *guardInvocation)RoundTrip(r *http.Request)(*http.Response,error){
         if string(p.Input[0].Content)!=`"`+guardPrompt+`"`{return nil,adapter.ErrCodexText}
     }else{
         var parts []struct{Type,Text string}
-        if json.Unmarshal(p.Input[0].Content,&parts)!=nil||len(parts)!=2||parts[0].Text!=guardPrompt||
+        if json.Unmarshal(p.Input[0].Content,&parts)!=nil||len(parts)!=2||!strings.HasSuffix(parts[0].Text,guardPrompt)||!strings.Contains(parts[0].Text,`"pane":"fixture"`)||
             parts[1].Type!="input_text"||parts[1].Text!="Attached text/plain data:\nfixture"{return nil,adapter.ErrCodexText}
     }
     catalog:=v.tools.Catalog()
@@ -135,12 +135,14 @@ func TestGuardSharedTurn(t *testing.T){
                 binding.Tools=append(binding.Tools,adapter.HostTool{Name:name,Server:"guard",Scope:"mcp:invoke",Description:"fixture "+name,Schema:json.RawMessage(`{"type":"object"}`)})
             }
             parts:=[]attachment.Part{{Type:"text",Text:guardPrompt}}
+            var page json.RawMessage
             if mode=="attachment"{
+                page=json.RawMessage(`{"pane":"fixture","selectedServices":["other"]}`)
                 file,e:=g.Upload(context.Background(),m,sid,"upload","text/plain",attachment.Digest([]byte("fixture")),strings.NewReader("fixture"),func(context.Context)bool{return true})
                 if e!=nil{t.Fatal(e)}
                 parts=append(parts,attachment.Part{Type:"attachment",ID:file.ID})
             }
-            mid,err:=g.SubmitShared(m,sid,"turn",parts,func(context.Context)bool{return true},access,binding)
+            mid,err:=g.SubmitWithContext(m,sid,"turn",parts,func(context.Context)bool{return true},access,binding,page)
             if err!=nil{t.Fatal(err)}
             expected:=len(guardSteps)
             if failure{expected=2}

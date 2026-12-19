@@ -13,6 +13,7 @@ import (
 )
 
 type Capabilities struct{
+    AppContext bool `json:"app_context"`
     ClientTools bool `json:"client_tools,omitempty"`
     Modes map[string]string `json:"input_modes"`
     Media []string `json:"input_media"`
@@ -28,6 +29,7 @@ type Capabilities struct{
 func(g *TextService)Capabilities(m sessions.Manager)(Capabilities,error){
     c:=Capabilities{Media:[]string{},Modes:map[string]string{}}
     if err:=g.check(m,identity.ReadSession);err!=nil{return c,err}
+    c.AppContext=true
     c.ClientTools=g.supportsTools(m)
     c.Read=g.check(m,identity.ReadAttachment)==nil
     c.Delete=g.check(m,identity.DeleteAttachment)==nil
