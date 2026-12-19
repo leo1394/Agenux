@@ -1,13 +1,68 @@
 package main
 
 import (
+    "net/http"
+    "net/http/httptest"
     "os"
     "os/exec"
     "path/filepath"
     "runtime"
+    "slices"
     "strings"
     "testing"
 )
+
+func TestUpgradeProxyEnvironment(t *testing.T){
+    path:=filepath.Join(t.TempDir(),"upgrade-proxy")
+    keys:=[]string{"https_proxy","HTTPS_PROXY","all_proxy","ALL_PROXY","no_proxy","NO_PROXY"}
+    var want []string
+    for _,key:=range keys{
+        t.Setenv(key,"local")
+        want=append(want,key+"=local")
+    }
+    for _,key:=range []string{"CURL_CA_BUNDLE","CURL_HOME","SSL_CERT_FILE","PYTHONPATH","BASH_ENV"}{t.Setenv(key,"untrusted")}
+    env,err:=upgradeProxyEnv(false,path)
+    if err!=nil||!slices.Equal(env,want){t.Fatal("unexpected caller proxy environment",err)}
+    base:=systemCommand("/usr/bin/curl").Env
+    if !slices.Equal(latestReleaseCommand(env).Env,append(base,want...)){t.Fatal("unexpected discovery environment")}
+    env,err=upgradeProxyEnv(true,path)
+    if err!=nil||!slices.Equal(latestReleaseCommand(env).Env,base){t.Fatal("root inherited caller settings",err)}
+    if err:=os.Symlink("other",path);err!=nil{t.Fatal(err)}
+    if _,err:=upgradeProxyEnv(true,path);err==nil{t.Fatal("accepted indirect proxy path")}
+}
+
+func TestUpgradeAdminProxy(t *testing.T){
+    for _,url:=range []string{"http://127.0.0.1:7890","https://proxy.example:8443"}{
+        env,err:=parseUpgradeProxy("file",url+"\n")
+        if err!=nil||!slices.Equal(env,[]string{"https_proxy="+url}){t.Fatal("valid proxy rejected",err)}
+    }
+    for _,bad:=range []string{"","http://user:secret@proxy","file:///tmp/socket","http://proxy:99999","http://proxy/path","http://proxy\nBASH_ENV=x","http://proxy\x00","http://host#"}{
+        if _,err:=parseUpgradeProxy("file",bad);err==nil||strings.Contains(err.Error(),"secret"){t.Fatal("unsafe proxy handling")}
+    }
+}
+
+func TestUpgradeDiscoveryUsesProxy(t *testing.T){
+    if _,err:=os.Stat("/usr/bin/curl");err!=nil{t.Skip("requires curl")}
+    seen:=make(chan string,1)
+    proxy:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+        select{case seen<-r.Method+" "+r.Host:default:}
+        w.WriteHeader(http.StatusForbidden)
+    }))
+    defer proxy.Close()
+    t.Setenv("https_proxy",proxy.URL)
+    t.Setenv("no_proxy","")
+    t.Setenv("NO_PROXY","")
+    env,err:=upgradeProxyEnv(false,"")
+    if err!=nil{t.Fatal(err)}
+    check:=latestReleaseCommand(env)
+    check.Args[len(check.Args)-1]="https://127.0.0.1:1/releases/latest"
+    out,err:=check.Output()
+    if err==nil&&stableTag.Match(out){t.Fatal("accepted release from rejected proxy tunnel")}
+    select{
+    case request:=<-seen:if request!="CONNECT 127.0.0.1:1"{t.Fatal(request)}
+    default:t.Fatal("curl bypassed the proxy",err)
+    }
+}
 
 func TestUpgradeStableRelease(t *testing.T){
     for _,v:=range []struct{old,next string;upgrade bool}{

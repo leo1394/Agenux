@@ -241,7 +241,13 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux upgrade` | 升级当前 Homebrew、Linux 独立安装或系统托管的 Linux A2X 服务 |
 | `agenux help [command]` | 显示 CLI 帮助。用 `agenux help consumer` 或 `agenux consumer --help` 查看具体命令。 |
 
-**升级 Agenux。** 使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。Linux 系统安装先检查新版本，需要提权时才调用 sudo。系统托管的 A2X 升级依赖 Python 3、curl、systemd 和 OpenSSH。请先排空会话与任务。升级程序校验文件摘要、备份注册信息、重启托管服务并验证握手，切换失败时回滚。独立安装的 HTTPS 服务单独更新。1.0.1 及更早的托管版本需先由管理员部署一次带新版升级器的程序。
+**升级 Agenux**。使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。托管 A2X 的 Linux 主机会先检查新版本，需要提权时才调用 sudo。升级前排空 A2X 会话、HTTPS 流量和待处理任务，验证通过后再恢复流量。升级依赖带 SQLite 的 Python 3、curl、iproute2、systemd 和 OpenSSH。
+
+**共用安装程序**。系统级和用户级 systemd 服务都应直接使用共享程序作为主进程，例如 `ExecStart=/usr/local/bin/agenux consumer start --config /绝对路径/resource.json`。`consumer serve` 和 `consumer router` 同样适用。保留原有非特权账号、工作目录、私有配置和状态目录。系统级服务通过 `User=` 指定服务账号，用户级服务需保持用户管理器运行。迁移固定版本或独立副本时，先备份服务定义，只替换启动命令中的程序路径，重新加载对应的 systemd 管理器并重启该服务，再执行升级。
+
+升级器统一更新已注册的 A2X 实例和发现服务，识别运行中的 Consumer 服务，通过各自的管理器重启，并校验 A2X 握手、运行程序、监听端口、副本数、配置摘要和 SQLite 文件标识。切换失败时恢复旧程序和服务绑定。已停用的服务保持停用，下次启动时使用共享版本。Console 独立发布。标准 `/usr/local` 部署从 1.0.2 及更早版本首次升级时，管理员需在 root 管理的目录中使用已校验的最新版 Linux 程序执行 `upgrade --bootstrap`。之后统一使用 `agenux upgrade`。
+
+**Linux 系统升级代理**。提权前的版本检查支持 `HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及对应的小写变量。root 重新检查版本和下载发行包时默认直连。管理员可在 `/etc/agenux/upgrade-proxy` 中单独写入一行 HTTP 或 HTTPS 代理地址，例如 `http://127.0.0.1:7890`，不带凭据、路径或查询参数。文件及各级父目录须归 root 所有，禁止其他用户写入，不能使用符号链接或扩展 ACL。网络仅允许代理访问时，请同时配置这两个阶段。
 
 **系统实例默认自动升级 Agent 运行时**。部署新版 Agenux 服务和执行器后，服务启动约一分钟后首次检查，此后每六小时检查一次。仅在校验和兼容性探测通过后切换版本。正在运行的终端、已绑定的任务继续使用原版本。语义化版本跨主版本升级需离线迁移。
 
