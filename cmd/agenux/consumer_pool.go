@@ -107,6 +107,10 @@ func readPool(path string)(poolConfig,error){
     }
     if err:=security.ReadConfig(gatewayPath(path),&platform);err!=nil{return p,fmt.Errorf("gateway.json: %w",err)}
     p.Service,p.Config=platform.Service,platform.Config
+    return validatePoolSettings(path,p)
+}
+
+func validatePoolSettings(path string,p poolConfig)(poolConfig,error){
     if p.RouterEnabled!=nil&&!*p.RouterEnabled{return p,errors.New("direct mode uses consumer serve --config FILE")}
     if p.Route!=nil{return p,errors.New("consumer start derives Route automatically; use consumer serve for a separate worker")}
     if p.Applications!=nil{return p,errors.New("assign AgentTags in Console instead of Applications")}

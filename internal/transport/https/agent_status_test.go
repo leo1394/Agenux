@@ -13,6 +13,29 @@ import (
     "testing"
 )
 
+func TestAgentStatusNodeIdentity(t *testing.T){
+    dir,err:=os.MkdirTemp("/tmp","node-status-");if err!=nil{t.Fatal(err)}
+    defer os.RemoveAll(dir)
+    for _,id:=range []string{"",nodeFixture("n")}{
+        c:=Config{NodeID:id,Issuer:"https://issuer.test",Audience:"resource",Secret:nodeFixture("s"),AgentStatusSocket:filepath.Join(dir,"status.sock")}
+        srv,e:=openStatus(c,func(context.Context,statusQuery)[]agentReport{return []agentReport{{ID:"pool"}}})
+        if e!=nil{t.Fatal(e)}
+        transport:=&http.Transport{DisableKeepAlives:true,DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){
+            return (&net.Dialer{}).DialContext(ctx,"unix",c.AgentStatusSocket)
+        }}
+        req,_:=http.NewRequest("POST","http://localhost"+statusPath,strings.NewReader("{}"))
+        resp,e:=transport.RoundTrip(req)
+        if e!=nil{srv.Close();t.Fatal(e)}
+        var fields map[string]json.RawMessage
+        e=json.NewDecoder(resp.Body).Decode(&fields)
+        resp.Body.Close();srv.Close()
+        if e!=nil||resp.StatusCode!=200||string(fields["Issuer"])!=`"https://issuer.test"`||string(fields["Audience"])!=`"resource"`||fields["Agents"]==nil{t.Fatal("invalid socket report")}
+        if id==""{
+            if len(fields)!=3||fields["NodeID"]!=nil{t.Fatal("changed legacy status response")}
+        }else if len(fields)!=4||string(fields["NodeID"])!=`"`+id+`"`{t.Fatal("missing bound node identity or unexpected fields")}
+    }
+}
+
 func TestDirectAgentStatusIsolation(t *testing.T){
     dir,err:=os.MkdirTemp("/tmp","agent-");if err!=nil{t.Fatal(err)}
     defer os.RemoveAll(dir)

@@ -4,7 +4,6 @@ import (
     "agenux-cli/internal/core"
     "bytes"
     "context"
-    "encoding/base64"
     "encoding/json"
     "errors"
     "io"
@@ -28,17 +27,19 @@ type agentReport struct{
 
 type statusQuery struct{Refs []string}
 
+func(q statusQuery)valid()bool{
+    if len(q.Refs)>128{return false}
+    for _,ref:=range q.Refs{if !nodeToken(ref){return false}}
+    return true
+}
+
 func statusHandler(read func(context.Context,statusQuery)any)http.Handler{
     return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
         w.Header().Set("Cache-Control","no-store")
         if r.Method!="POST"||r.URL.RequestURI()!=statusPath{w.WriteHeader(404);return}
         r.Body=http.MaxBytesReader(w,r.Body,16384)
         var q statusQuery
-        if !parse(r,&q)||len(q.Refs)>128{w.WriteHeader(400);return}
-        for _,ref:=range q.Refs{
-            raw,err:=base64.RawURLEncoding.Strict().DecodeString(ref)
-            if err!=nil||len(raw)!=32{w.WriteHeader(400);return}
-        }
+        if !parse(r,&q)||!q.valid(){w.WriteHeader(400);return}
         ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
         data:=read(ctx,q)
         if data==nil{w.WriteHeader(503);return}
@@ -106,7 +107,9 @@ func openStatus(c Config,read func(context.Context,statusQuery)[]agentReport)(*h
     if c.AgentStatusSocket==c.IntrospectionSocket{return nil,core.ErrConfig}
     ln,err:=listenStatus(c.AgentStatusSocket);if err!=nil{return nil,err}
     handler:=statusHandler(func(ctx context.Context,q statusQuery)any{
-        return map[string]any{"Issuer":c.Issuer,"Audience":c.Audience,"Agents":read(ctx,q)}
+        report:=map[string]any{"Issuer":c.Issuer,"Audience":c.Audience,"Agents":read(ctx,q)}
+        if c.NodeID!=""{report["NodeID"]=c.NodeID}
+        return report
     })
     server:=&http.Server{Handler:handler,ReadTimeout:3*time.Second,WriteTimeout:5*time.Second,IdleTimeout:5*time.Second,MaxHeaderBytes:4096}
     go server.Serve(ln)

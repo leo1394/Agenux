@@ -23,7 +23,7 @@ def owns(line, pid):
     return "pid=" + str(pid) + "," in line
 
 
-def inspect(pid, binary, idle, instance=""):
+def inspect(pid, binary, idle, instance="", include_gateway=True):
     require(os.geteuid() != 0)
     proc = Path("/proc") / pid
     require(os.path.samefile(proc / "exe", binary))
@@ -36,7 +36,8 @@ def inspect(pid, binary, idle, instance=""):
 
     def read(file):
         raw = file.read_bytes()
-        fingerprint.update(hashlib.sha256(raw).digest())
+        if include_gateway or file == path:
+            fingerprint.update(hashlib.sha256(raw).digest())
         return {k.lower(): v for k, v in json.loads(raw).items()}
 
     config = read(path)
@@ -71,9 +72,12 @@ def inspect(pid, binary, idle, instance=""):
                 finally:
                     c.close()
     if not routed:
-        if idle:
-            require(not any(owns(line, pid) and line.startswith("ESTAB") for line in sockets("t")))
         host, port = (gateway.get("listen") or "127.0.0.1:19462").rsplit(":", 1)
+        if idle:
+            # A Router keeps outbound Console HTTPS connections alive between
+            # reports. Only established clients on the listener block a drain.
+            require(not any(owns(line, pid) and line.startswith("ESTAB") and
+                            line.split()[3].endswith(":" + port) for line in sockets("t")))
         require(any(owns(line, pid) and line.split()[3].endswith(":" + port) for line in sockets("lt")))
         if not gateway.get("certfile"):
             address = ipaddress.ip_address(host.strip("[]"))

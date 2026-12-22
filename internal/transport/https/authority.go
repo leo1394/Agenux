@@ -55,14 +55,28 @@ type exchangeResult struct{
 
 func authoritySocket(dir string)string{return filepath.Join(dir,"authority.sock")}
 
+func routerTrust(c Config)string{
+    hash:=sha256.Sum256([]byte(c.Issuer+"\x00"+c.Audience))
+    return hex.EncodeToString(hash[:])
+}
+
+// Check an existing trust pin before stopping a live pool. Only the Router
+// itself may create a new pin, under its authority lock.
+func CheckRouterTrust(dir string,c Config)error{
+    var saved string
+    err:=store.ReadJSON(filepath.Join(dir,"authority.json"),128,&saved)
+    if os.IsNotExist(err){return nil}
+    if err!=nil||saved!=routerTrust(c){return core.ErrConfig}
+    return nil
+}
+
 func(h *router)openAuthority()(*authority,error){
     dir:=h.cfg.Directory
     lock,err:=store.LockPrivateDir(filepath.Join(dir,"authority"));if err!=nil{return nil,err}
     ok:=false
     defer func(){if !ok{lock.Close()}}()
     // Changing the public URL never reassigns old data to a new trust domain.
-    hash:=sha256.Sum256([]byte(h.cfg.Issuer+"\x00"+h.cfg.Audience))
-    h.auth.trust=hex.EncodeToString(hash[:])
+    h.auth.trust=routerTrust(h.cfg.Config)
     if err=pinRoute(dir,"authority.json",h.auth.trust);err!=nil{return nil,err}
     key:=make([]byte,32)
     if _,err=rand.Read(key);err!=nil{return nil,err}
@@ -85,6 +99,8 @@ func(h *router)openAuthority()(*authority,error){
 func(h *router)ConnState(c net.Conn,state http.ConnState){measuredHandler{}.ConnState(c,state)}
 
 func(h *router)Close(){
+    if h.stopReports!=nil{h.stopReports()}
+    if h.nodeLock!=nil{h.nodeLock.Close()}
     if h.status!=nil{h.status.Close()}
     h.authority.server.Close()
     h.auth.client.CloseIdleConnections()
