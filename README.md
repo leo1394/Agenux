@@ -116,7 +116,7 @@ This installs the programs in `~/.local/bin`. The last command should print usag
 
 ## Quick start
 
-Run `agenux doctor` to check a standalone installation. It reports local Pi dependencies and the default Consumer configuration file without launching tools or connecting to a model. Missing optional components are normal on a new host. On a managed Linux installation, `agenux doctor` verifies the registered services instead.
+Run `agenux doctor` to check a standalone installation. It reports local Pi dependencies and the default Consumer configuration file without launching tools or connecting to a model. Missing optional components are normal on a new host. If permissions prevent a file check, its presence field is `null` and the report includes a hint. Other checks still run. On a managed Linux installation, `agenux doctor` verifies the registered services instead.
 
 **Run Pi locally.** Install Bun, then run the commands below as the user who will use Pi. In the Pi interface, use `/login` to sign in to your provider and `/model` to select a model.
 
