@@ -25,6 +25,7 @@ import (
 )
 
 type Config struct {
+    NodeID string
     Issuer, Audience, IntrospectionSocket, IntrospectionURL, Secret string
     Applications map[string]Application
     ConsoleTenants []string
@@ -35,7 +36,7 @@ type Config struct {
 }
 
 func(c Config)WorkerOnly()bool{
-    return c.Route!=nil&&c.AgentStatusSocket==""&&c.Applications==nil&&c.ConsoleTenants==nil&&c.Secret==""&&c.Issuer==""&&
+    return c.Route!=nil&&c.NodeID==""&&c.AgentStatusSocket==""&&c.Applications==nil&&c.ConsoleTenants==nil&&c.Secret==""&&c.Issuer==""&&
         c.Audience==""&&c.IntrospectionURL==""&&c.IntrospectionSocket==""
 }
 
@@ -114,6 +115,11 @@ func newVerifier(c Config,origin string,instance core.Instance)(*verifier,error)
     if err!=nil || !security.HTTPS(origin) || u.Path!="" || !security.HTTPS(c.Issuer) || c.Audience=="" || len(c.Secret)<32 || (len(c.Applications)==0&&len(c.ConsoleTenants)==0&&!c.tagPool){return nil,errors.New("invalid resource configuration")}
     transport:=&http.Transport{MaxIdleConnsPerHost:16,IdleConnTimeout:time.Minute}
     endpoint:=c.IntrospectionURL
+    if c.NodeID!=""{
+        origin,ok:=strings.CutSuffix(endpoint,nodeIntrospection)
+        if !ok||!PrivateConsoleOrigin(origin)||!nodeToken(c.NodeID)||!nodeToken(c.Secret)||c.IntrospectionSocket!=""{return nil,core.ErrConfig}
+        transport.DialContext=privateDialer().DialContext
+    }
     if c.IntrospectionSocket!=""{
         if !filepath.IsAbs(c.IntrospectionSocket) || endpoint!=""{return nil,errors.New("expected a single private introspection endpoint")}
         endpoint="http://localhost/oauth/introspect"

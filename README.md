@@ -11,7 +11,66 @@ Agenux implements the [Agent-to-Execution (A2X) protocol](https://github.com/leo
 - **Shared MCP tools.** Janus shares selected tools for one A2X connection. An app can start with a single button such as “Explain upload failure” and share one read-only tool for that HTTPS message. The host approves each call and returns the result.
 - **Delegation and durable tasks.** Delegate work with expiring, revocable grants. An accepted durable task can continue after the client disconnects. Callers can retry with an idempotency key and inspect status, events, artifacts and usage within the grant’s scope.
 
-[Install](#install) · [Quick start](#quickstart) · [Architecture](#architecture) · [Commands](#commands)
+[First deployment](#first-deploy) · [Install the CLI](#install) · [Quick start](#quickstart) · [Architecture](#architecture) · [Commands](#commands)
+
+<a id="first-deploy"></a>
+
+## First deployment on Ubuntu with Codex
+
+On a fresh Ubuntu host running systemd, use a private terminal as a regular member of the `sudo` group. The system installer includes the CLI. For an existing deployment, run `agenux upgrade`.
+
+### 1. Install Agenux and create an A2X instance
+
+A2X requires OpenSSH to be enabled. Enroll MFA when prompted during instance creation. Sign in to Codex, exit the agent, then run the health check.
+
+**For HTTPS alone**, omit `openssh-server acl`, replace the creation command below with `sudo agenux instance create codex-main --agent codex --https-only`, skip MFA and the `agent` login, and continue to step 2.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl python3 iproute2 util-linux passwd openssh-server acl
+curl -fsSL https://raw.githubusercontent.com/leo1394/agenux/HEAD/install.sh -o install.sh
+sudo bash install.sh --system
+sudo agenux instance create codex-main --agent codex
+sudo agenux --instance codex-main agent
+sudo agenux doctor
+```
+
+Once you see `agenux-codex-main.service OK` and `agenux-discovery.service OK`, connect from Janus using the same login and select `codex-main`. **For A2X alone, stop here.**
+
+### 2. Optional HTTPS access with a one-time code
+
+One-time binding requires Agenux v1.0.5 or later and a compatible Console. Check with `agenux consumer bind --help`. For v1.0.4, see [manual gateway setup](SYSTEM-DEPLOYMENT.md#3-启用-https).
+
+This example assumes Console has enabled its private `/nodes/v1/` endpoints. Save a dedicated Codex credential file as `$HOME/consumer-auth.json`. The pool uses the `codex-main` runtime with one replica and two slots by default. Include `coding` or `tools` in the app’s `AgentTags`.
+
+```sh
+sudo apt-get install -y bubblewrap
+sudo install -o root -g root -m 600 "$HOME/consumer-auth.json" /etc/agenux/auth.json
+```
+
+In Console, open **Agent 管理 → Agent Consumer节点 → 生成接入码**. Enter a unique device name, select the target audience and confirm with the administrator’s authenticator code. Replace the example URL with Console’s `ConsumerURL`, a trusted private HTTPS origin with an optional port and no path. Enter the one-time code at the hidden prompt within five minutes.
+
+```sh
+sudo agenux consumer bind --console https://console.example.org --config /etc/agenux/resource.json
+sudo agenux https enable --instance codex-main
+sudo agenux doctor
+```
+
+`bind` writes `/etc/agenux/gateway.json`. The `https enable` command copies the binding, creates an isolated account and service configuration, starts the service and enables it at boot. Once you see `agenux-consumer@codex-main.service OK`, confirm the node is online in Console.
+
+<details>
+<summary>Check the node from the CLI and verify application access</summary>
+
+Allow about ten seconds for the first ready report, then query the deployed configuration as the service owner.
+
+```sh
+owner=$(systemctl show -p User --value agenux-consumer@codex-main.service)
+sudo -H -u "$owner" /usr/local/bin/agenux consumer status --json --config /var/lib/agenux-host/https.codex-main/resource.json
+```
+
+Check that `node.audience` matches the selected resource and that the node shows `online=true`, `ready=1` and `slots=2`. Configure the app’s AI Service URL separately. Route `/oauth/*` to Console and `/v1/*` to `127.0.0.1:19462` via the TLS reverse proxy, then sign in and send a message from the app.
+
+</details>
 
 <a id="install"></a>
 
@@ -38,20 +97,6 @@ agenux --help
 ```
 
 Supports amd64 and arm64. Use `--version X.Y.Z` to select a release.
-
-**System services on a new Linux host**
-
-For releases with system provisioning, use the system installer in place of the user-prefix installation above. This example enables A2X and HTTPS on one Codex instance. Install systemd, Python 3, OpenSSH, acl, iproute2 and bubblewrap first.
-
-```sh
-sudo bash install.sh --system
-sudo agenux instance create codex-main --agent codex
-# Enroll MFA privately, then prepare the Console and Codex credentials
-sudo agenux https enable --instance codex-main
-agenux doctor
-```
-
-For A2X alone, skip `https enable`. For HTTPS alone, add `--https-only` to `instance create` and omit OpenSSH, acl and MFA. Existing hosts continue to use `agenux upgrade`. See the [system deployment guide](SYSTEM-DEPLOYMENT.md).
 
 **Windows support.** Agenux currently has no native Windows build. If you already use WSL 2, you can follow the Linux instructions inside your distribution. This setup has not been tested on WSL 2.
 
@@ -172,6 +217,39 @@ Apps use one HTTPS service URL and create sessions with `{}`. The gateway routes
 
 **Setup and scaling**
 
+For a central Console, install `agenux-console` separately on the management host. Run `agenux console init` and `agenux console start` there. Both accept `--config FILE` and default to `~/.config/agenux-console/issuer.json`.
+
+**For a standalone foreground pool**, issue a one-time code in Console. As the Consumer service account, bind and start the pool using the same file in a writable private directory. Skip this step if you already enabled the systemd service in the [first deployment example](#first-deploy).
+
+```sh
+agenux consumer bind --console https://console.example.org --config /path/to/resource.json
+# Set Runtime.Instance, runtime credentials and Tags in resource.json.
+agenux consumer start --config /path/to/resource.json
+```
+
+Enter the code at the hidden prompt or pipe it from a secret manager with `--code-stdin`. Use an HTTPS origin with a trusted certificate and private, loopback or shared (100.64.0.0/10) addresses. Redirects and HTTP proxies are disabled. Binding creates a missing service template and writes the adjacent private `gateway.json`. For an existing binding, use `rebind` or `bind --replace` with a fresh code.
+
+**Manage a Consumer pool**
+
+Run the following commands as the pool owner. Each accepts `--config /path/to/resource.json`. On Linux, changes prefer the only running pool. If several are running, select one interactively or pass its configuration explicitly. Status lists all discovered pools.
+
+| Command | Effect |
+|---|---|
+| `agenux consumer status [--json]` | Check the local service and Console credentials, node identity, bound resource (`audience`), online state, readiness, capacity, tasks and pending rotation. JSON output is an array. |
+| `agenux consumer rebind [--console URL] [--code-stdin]` | Bind a new node. Omit the URL to reuse the Console. Retire the previous node after verification. |
+| `agenux consumer migrate --from /old/resource.json --config /new/resource.json` | Transfer an offline node without a new code. Stop the source and wait at least 35 seconds for its last report to expire. The source gateway is cleared. The target keeps its listener, TLS, runtime settings and database. |
+| `agenux consumer refresh` | Keep the node ID. Verify a new secret and profile before committing the rotation. |
+| `agenux consumer restart` | Restart an existing systemd service and verify local health and a fresh ready report. |
+| `agenux consumer unbind` | Stop the service, revoke the node and clear local credentials. A 401 permits local removal with a warning because remote removal cannot be confirmed. |
+
+Use a systemd service whose main command is `/absolute/path/agenux consumer start --config /absolute/path/resource.json`. Stop unmanaged foreground pools first. Drain client connections and tasks before a change. The CLI backs up private gateway files, checks local workers and database identity, and verifies reports using the new credentials. Without a service, it verifies the configuration and Console credentials only. Do not reuse existing Router state with a different issuer or audience.
+
+Keep the printed backup paths private. On failure the CLI restores the previous binding where safe. If a commit or deletion cannot be confirmed, check the Console and `consumer status` before restoring any backup. An old secret may already be invalid.
+
+The bound Router reports agent status on startup and every ten seconds without sharing prompts or credentials in the payload. The next report includes usage matches for the grant references requested by Console. A 401 stops reporting. Binding preserves `AgentStatusSocket`. Bound pools include `NodeID` in their local status response so a compatible Console can count the local and remote reports once when the issuer, audience and registered node ID all match. Unbound pools keep their original response.
+
+For manual setup with an existing Console, follow these steps.
+
 1. Run `agenux consumer init` and fill in [gateway.json](cmd/agenux/gateway.example.json) and [resource.json](cmd/agenux/resource.example.json). Each Consumer binds to one agent instance and has its own SQLite WAL state directory.
 2. Set comma-separated `Tags` on the service and assign `AgentTags` to the app in Console. A service needs at least one matching tag to qualify.
 3. Run `agenux consumer start` to start the Router and one Consumer by default. Increase `Replicas` and restart to add capacity. Existing sessions stay on their original service.
@@ -250,6 +328,8 @@ Use `agenux --help` to list commands and `agenux COMMAND --help` for details. To
 | `agenux mfa status` | Show MFA enrollment and enablement without revealing the key |
 | `agenux mfa rotate` | Replace the MFA key after confirmation and verification |
 | `agenux consumer init [--config FILE]` | Create private gateway and service templates without overwriting existing files. |
+| `agenux consumer bind --console URL [--config FILE] [--code-stdin] [--replace]` | Bind a Router to a private Console. |
+| `agenux console init` / `agenux console start` | Run the separate Console executable on the management host. |
 | `agenux consumer start [--config FILE]` | Start the Router and its Consumers in the foreground. |
 | `agenux consumer router --config FILE` | Start the shared entry point for one or more Consumers. |
 | `agenux consumer serve --config FILE` | Start one Consumer behind the Router by default. Configure a separate OAuth issuer for login and token lifecycle. |

@@ -22,7 +22,7 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "1.0.4"
+var version = "1.0.5"
 var versionDate = "2026-12-22"
 const repositoryURL = "https://github.com/leo1394/agenux"
 
@@ -74,14 +74,20 @@ func run(args []string)error{
     self,err:=os.Executable();if err!=nil{return err}
     args,err=commandArgs(args);if err!=nil{return err}
     if len(args)==0{return nil}
+    if args[0]=="console"{return runConsole(args[1:])}
     if args[0]=="consumer"{
+        if len(args)>=2{
+            switch args[1]{
+            case "bind","status","rebind","migrate","refresh","unbind","restart":return consumerLifecycle(args[1],args[2:])
+            }
+        }
         if len(args)==2&&args[1]=="pool-worker"{return consumerPoolWorker()}
         if len(args)>=2&&args[1]=="init"{return initConsumerPool(args[2:])}
         if len(args)>=2&&args[1]=="start"{return startConsumerPool(self,args[2:])}
         if len(args)==4&&args[1]=="headless-worker"{return execution.HeadlessWorker(args[2],args[3])}
         if len(args)==3&&args[1]=="codex-worker"{return execution.CodexWorker(args[2])}
         if len(args)==4&&args[1]=="router"&&args[2]=="--config"{return serveConsumerRouter(args[3])}
-        if len(args)!=4 || args[1]!="serve" || args[2]!="--config"{return errors.New("usage: agenux consumer init|start [--config FILE] or agenux consumer serve|router --config FILE")}
+        if len(args)!=4 || args[1]!="serve" || args[2]!="--config"{return errors.New("see agenux consumer --help")}
         return serveConsumer(args[3])
     }
     if args[0]=="init"||args[0]=="instance"||args[0]=="https"||args[0]=="service"&&len(args)==3&&args[1]=="start"&&args[2]=="--all"||args[0]=="doctor"&&systemInstall(self){

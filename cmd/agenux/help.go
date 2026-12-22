@@ -33,6 +33,7 @@ var helpPages=map[string]helpPage{
             {"session","Create, attach to and manage terminal sessions.","[command]"},
             {},
             {"consumer","Configure and run the HTTPS Router and Consumers.","[command]"},
+            {"console","Run the separately installed agenux-console.","[command]"},
             {"mfa","Manage multi-factor authentication for an instance.","[command]"},
             {"runtime","Install and update agent runtimes.","[command]"},
             {"service","Control an instance and inspect its status or logs.","[command]"},
@@ -75,16 +76,33 @@ var helpPages=map[string]helpPage{
             {"attach","Attach to an external terminal.","TARGET_ID [--control]"},
         },
     },
+    "console":{
+        commands:[]helpEntry{
+            {"init","Initialize the Console configuration.","[--config FILE] [--origin URL] [--console-url URL] [--redis-socket PATH]"},
+            {"start","Start the Console in the foreground.","[--config FILE]"},
+        },
+        note:"Default configuration: ~/.config/agenux-console/issuer.json",
+    },
     "consumer":{
         commands:[]helpEntry{
             {"init","Create private gateway.json and resource.json templates.","[--config FILE]"},
+            {"bind","Bind the Router to a private Console using a one-time code.","--console https://HOST[:PORT] [--config FILE] [--code-stdin] [--replace]"},
+            {"status","List local pools and check node credentials.","[--config FILE] [--json]"},
+            {"rebind","Exchange a new code, verify the pool and retire its old node.","[--console URL] [--config FILE] [--code-stdin]"},
+            {"migrate","Move an offline binding to this pool.","--from SOURCE [--config FILE]"},
+            {"refresh","Rotate the node secret and reload its Console profile.","[--config FILE]"},
+            {"unbind","Stop the pool and remove its node binding.","[--config FILE]"},
+            {"restart","Restart the existing systemd pool and verify readiness.","[--config FILE]"},
             {"start","Start the Router and its Consumers in the foreground.","[--config FILE]"},
             {},
             {"router","Run a standalone Router.","--config FILE"},
             {"serve","Run a single Consumer.","--config FILE"},
         },
         examples:[]string{"agenux consumer init","agenux consumer start --config /etc/agenux/resource.json"},
-        note:"For init and start, --config selects the service file. Keep gateway.json\nin the same directory.",
+        note:"For init, bind and start, --config selects the service file. Keep gateway.json\nin the same directory. Binding an existing gateway requires --replace.",
+    },
+    "consumer bind":{
+        note:"Enter the code at the hidden prompt or pipe it with --code-stdin.\nUse rebind or --replace to change an existing binding.",
     },
     "mfa":{
         commands:[]helpEntry{

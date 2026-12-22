@@ -11,7 +11,66 @@ Agenux 是 [Agent-to-Execution（A2X）协议](https://github.com/leo1394/A2X) �
 - **按需共享工具（Shared MCP）。** Janus 为当前 A2X 连接共享工具。应用可从一个按钮开始，例如“解释上传失败”，只为本轮 HTTPS 消息共享一个只读查询工具。宿主逐次审批调用并回传结果。
 - **委派与持久任务。** 使用可过期、可撤销的授权委派任务。已接受的持久任务可在客户端断线后继续；调用方可用幂等键重试，并在授权范围内查看状态、事件、产物和用量。
 
-[安装](#install) · [快速上手](#quickstart) · [架构](#架构) · [命令参考](#命令参考)
+[首次部署](#first-deploy) · [安装 CLI](#install) · [快速上手](#quickstart) · [架构](#架构) · [命令参考](#命令参考)
+
+<a id="first-deploy"></a>
+
+## 首次部署示例（Ubuntu + Codex）
+
+在使用 systemd 的全新 Ubuntu 主机上，以 `sudo` 组的普通用户在私有终端执行。下面直接安装系统服务，无需另装用户版 CLI。已有部署用 `agenux upgrade` 升级。
+
+### 1. 安装并创建 A2X 实例
+
+A2X 需要启用 OpenSSH。创建实例时按提示绑定 MFA，进入 Codex 后完成登录并退出，再运行验收命令。
+
+**只用 HTTPS** 时，省略 `openssh-server acl`，将下面的创建命令换成 `sudo agenux instance create codex-main --agent codex --https-only`，跳过 MFA 和 `agent` 登录，继续第 2 步。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl python3 iproute2 util-linux passwd openssh-server acl
+curl -fsSL https://raw.githubusercontent.com/leo1394/agenux/HEAD/install.sh -o install.sh
+sudo bash install.sh --system
+sudo agenux instance create codex-main --agent codex
+sudo agenux --instance codex-main agent
+sudo agenux doctor
+```
+
+看到 `agenux-codex-main.service OK` 和 `agenux-discovery.service OK` 后，即可用当前登录账号从 Janus 连接并选择 `codex-main`。**只用 A2X 到这里即可。**
+
+### 2. 可选：用一次性接入码启用 HTTPS
+
+一次性接入码需要 Agenux v1.0.5 或更高版本和配套的 Console。运行 `agenux consumer bind --help` 可检查支持情况。v1.0.4 可按[兼容部署指南](SYSTEM-DEPLOYMENT.md#3-启用-https)手工配置网关。
+
+假设 Console 已启用私网节点接口 `/nodes/v1/`。准备一份 HTTPS 专用的 Codex 凭据文件 `$HOME/consumer-auth.json`。本例复用 `codex-main` 运行时，默认启动 1 个副本、2 个并发槽位，应用的 `AgentTags` 需包含 `coding` 或 `tools`。
+
+```sh
+sudo apt-get install -y bubblewrap
+sudo install -o root -g root -m 600 "$HOME/consumer-auth.json" /etc/agenux/auth.json
+```
+
+在 Console 打开 **Agent 管理 → Agent Consumer节点 → 生成接入码**，填写唯一设备名、选择目标资源（Audience），输入管理员动态码确认。用 Console 的 `ConsumerURL` 替换示例地址，须为系统信任的私网 HTTPS 地址，可带端口、不带路径。5 分钟内按终端提示输入一次性接入码，输入不回显。
+
+```sh
+sudo agenux consumer bind --console https://console.example.org --config /etc/agenux/resource.json
+sudo agenux https enable --instance codex-main
+sudo agenux doctor
+```
+
+`bind` 写入 `/etc/agenux/gateway.json`。`https enable` 复制绑定，创建独立服务账号和业务配置，自动启动并设置开机自启。看到 `agenux-consumer@codex-main.service OK` 后，在 Console 确认节点上线。
+
+<details>
+<summary>从命令行核对节点并验证应用接入</summary>
+
+等待约 10 秒，让副本完成就绪上报，再以实际服务账号读取部署后的配置。
+
+```sh
+owner=$(systemctl show -p User --value agenux-consumer@codex-main.service)
+sudo -H -u "$owner" /usr/local/bin/agenux consumer status --json --config /var/lib/agenux-host/https.codex-main/resource.json
+```
+
+确认 `node.audience` 与目标资源一致、`online=true`、`ready=1`、`slots=2`。应用另配 AI Service URL，通过 TLS 反向代理将 `/oauth/*` 转给 Console、`/v1/*` 转给本机 `127.0.0.1:19462`，再完成一次授权和对话。
+
+</details>
 
 <a id="install"></a>
 
@@ -38,20 +97,6 @@ agenux --help
 ```
 
 支持 amd64 和 arm64。使用 `--version X.Y.Z` 指定版本。
-
-**新设备上的系统服务**
-
-在提供统一部署命令的发行版上，使用系统安装器取代上面的用户目录安装。以下示例给同一个 Codex 实例启用 A2X 和 HTTPS。先准备 systemd、Python 3、OpenSSH、acl、iproute2 和 bubblewrap。
-
-```sh
-sudo bash install.sh --system
-sudo agenux instance create codex-main --agent codex
-# 在私有终端完成 MFA，再按部署指南准备 Console 与 Codex 凭据
-sudo agenux https enable --instance codex-main
-agenux doctor
-```
-
-仅使用 A2X 时跳过 `https enable`。仅使用 HTTPS 时给 `instance create` 添加 `--https-only`，无需 OpenSSH、acl 和 MFA。已有设备继续运行 `agenux upgrade`。详见[部署与验收指南](SYSTEM-DEPLOYMENT.md)。
 
 **Windows 平台说明**　Agenux 目前不支持原生 Windows。已使用 WSL 2 的用户可在其 Linux 发行版内参考上述 Linux 安装步骤；该环境尚未实机验收。
 
@@ -172,6 +217,39 @@ Agenux 在 Agent 所在的主机上实现 [Agent-to-Execution（A2X）协议](ht
 
 **启动与扩容**
 
+多机集中管理时，在管理机单独安装 `agenux-console`，运行 `agenux console init` 和 `agenux console start`。两条命令均可使用 `--config FILE`，默认路径为 `~/.config/agenux-console/issuer.json`。
+
+**独立前台运行**时，管理员在 Console 签发接入码后，以 Consumer 服务账号在可写的私有目录中绑定并启动，两条命令使用同一份业务配置。已按[首次部署示例](#first-deploy)启用 systemd 服务的主机跳过这一步。
+
+```sh
+agenux consumer bind --console https://console.example.org --config /path/to/resource.json
+# 在 resource.json 中配置 Runtime.Instance、运行时凭据和 Tags
+agenux consumer start --config /path/to/resource.json
+```
+
+按提示输入接入码，终端不回显。自动化时可通过 `--code-stdin` 从凭据管理器管道读取。Console 必须使用系统信任的 HTTPS 证书，实际连接地址仅限私网、回环或 100.64.0.0/10，禁用重定向和 HTTP 代理。绑定会在业务文件缺失时创建模板，并在同目录写入私有的 `gateway.json`。已有绑定使用 `rebind` 或 `bind --replace` 配合新接入码换绑。
+
+**管理 Consumer 实例**
+
+以服务账号执行以下命令，均支持 `--config /path/to/resource.json`。Linux 下变更命令优先选择唯一运行实例。多个实例运行时，交互选择或显式指定配置。状态命令默认列出所有发现的实例。
+
+| 命令 | 行为 |
+|---|---|
+| `agenux consumer status [--json]` | 核查本机服务、Console 凭据、节点身份、绑定资源（`audience`）、在线状态、就绪副本、槽位、任务和待提交的轮换。JSON 输出为数组。 |
+| `agenux consumer rebind [--console URL] [--code-stdin]` | 兑换新码，验证通过后注销旧节点。省略 URL 时沿用原 Console。 |
+| `agenux consumer migrate --from /old/resource.json --config /new/resource.json` | 无需新码，迁移离线节点。先停止源实例，等待末次上报至少 35 秒后再迁移。源网关会清除绑定，目标保留监听端口、TLS、业务配置和数据库。 |
+| `agenux consumer refresh` | 保留节点 ID，轮换密钥并同步配置，验收后提交新密钥。 |
+| `agenux consumer restart` | 重启已有 systemd 服务，检查本机健康状态和重启后的就绪上报。 |
+| `agenux consumer unbind` | 停止服务、注销节点并清除本地凭据。若凭据已失效并返回 401，仅清除本地绑定并提示无法确认远端删除。 |
+
+systemd 主进程命令应为 `/绝对路径/agenux consumer start --config /绝对路径/resource.json`。手工前台运行的实例需先停止。变更前排空客户端连接和任务。CLI 会备份私有网关文件，核查本机副本和数据库身份，并验证新凭据的上报。没有服务时只验证配置和 Console 凭据。现有 Router 状态不能跨签发方或受众复用。
+
+备份含敏感凭据，请妥善保管。失败时 CLI 会在安全条件下恢复原绑定。如果提交或注销结果不确定，请先核对 Console 和 `consumer status`，避免恢复已经失效的密钥。
+
+已绑定的 Router 启动时立即上报 Agent 状态，此后每 10 秒上报一次。下一轮采集会查询 Console 指定的授权摘要并回传匹配结果。上报正文不包含提示词或凭据。收到 401 后停止上报。绑定会保留已有的 `AgentStatusSocket`。已绑定实例的本地状态响应会带上 `NodeID`，支持去重的 Console 在签发方、受众和已注册节点 ID 均匹配时只统计一次。未绑定实例的响应保持原样。
+
+手工配置已有 Console 时按以下步骤操作。
+
 1. 运行 `agenux consumer init`，填写[平台配置](cmd/agenux/gateway.example.json) `gateway.json` 和[服务配置](cmd/agenux/resource.example.json) `resource.json`。每个 Consumer 绑定一个 Agent 实例，使用独立的 SQLite WAL 状态目录。
 2. 在服务的 `Tags` 中填写逗号分隔的标签，在 Console 为应用分配 `AgentTags`。至少一个标签匹配时，该服务才可参与分配。
 3. 运行 `agenux consumer start`，默认启动 Router 和一个 Consumer。增加 `Replicas` 并重启即可扩容，已有会话仍归原服务。
@@ -250,6 +328,8 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux mfa status` | 查看 MFA 注册和启用状态，隐藏密钥 |
 | `agenux mfa rotate` | 确认并验证后更换 MFA 密钥 |
 | `agenux consumer init [--config FILE]` | 创建平台和服务两份私有配置模板，不覆盖已有文件。 |
+| `agenux consumer bind --console URL [--config FILE] [--code-stdin] [--replace]` | 将 Router 绑定到私有 Console。 |
+| `agenux console init` / `agenux console start` | 在管理机调用单独安装的 Console 程序。 |
 | `agenux consumer start [--config FILE]` | 前台启动 Router 和所有 Consumer。 |
 | `agenux consumer router --config FILE` | 启动一个或多个 Consumer 共用的路由入口。 |
 | `agenux consumer serve --config FILE` | 启动单个 Consumer，默认接入 Router。登录、发令牌、刷新和撤销由独立 OAuth 授权服务负责。 |

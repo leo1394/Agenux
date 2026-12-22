@@ -9,6 +9,7 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "encoding/json"
+    "fmt"
     "io"
     "regexp"
     "sync/atomic"
@@ -51,6 +52,8 @@ type router struct{
     next atomic.Uint64
     authority *authority
     status *http.Server
+    stopReports func()
+    nodeLock *os.File
 }
 
 func NewRouter(cfg RouterConfig,origin string)(*router,error){
@@ -94,6 +97,12 @@ func NewRouter(cfg RouterConfig,origin string)(*router,error){
     h.authority=authority
     h.status,err=openStatus(cfg.Config,h.agentReports)
     if err!=nil{h.Close();return nil,err}
+    if cfg.NodeID!=""{
+        cache,e:=os.UserCacheDir();if e!=nil{h.Close();return nil,e}
+        h.nodeLock,err=store.LockPrivateDir(filepath.Join(cache,"agenux","nodes",cfg.NodeID))
+        if err!=nil{h.Close();return nil,fmt.Errorf("cannot lock node, check for another running Router: %w",err)}
+        h.stopReports=h.auth.startReports(h.agentReports,10*time.Second)
+    }
     return h,nil
 }
 
