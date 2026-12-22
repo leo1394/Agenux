@@ -95,3 +95,18 @@ func TestManagedUpgradeTransaction(t *testing.T){
     c.Stdin=strings.NewReader(managedUpgrade)
     if out,err:=c.CombinedOutput();err!=nil{t.Fatalf("%v: %s",err,out)}
 }
+
+func TestMacManagedUpgrade(t *testing.T){
+    dir:=t.TempDir()
+    for _,file:=range []string{"unrelated.plist","dev.agenux.consumer.plist","dev.agenux.subsystem.test.plist","dev.agenux.discovery.plist"}{
+        p:=filepath.Join(dir,file)
+        if e:=os.WriteFile(p,nil,0600);e!=nil{t.Fatal(e)}
+        got,e:=macUnits(dir)
+        if e!=nil||got!=(strings.HasPrefix(file,"dev.agenux.subsystem.")||file=="dev.agenux.discovery.plist"){t.Fatal(file,got,e)}
+        if e:=os.Remove(p);e!=nil{t.Fatal(e)}
+    }
+    if _,err:=exec.LookPath("python3");err!=nil{t.Skip("requires Python 3")}
+    c:=exec.Command("python3","-I","-S","testdata/upgrade_mac_test.py")
+    c.Stdin=strings.NewReader(macTransaction)
+    if out,err:=c.CombinedOutput();err!=nil{t.Fatalf("%v: %s",err,out)}
+}
