@@ -116,6 +116,8 @@ agenux --help
 
 ## 快速上手
 
+独立安装后运行 `agenux doctor`，可查看本地 Pi 依赖和默认 Consumer 配置文件是否存在。首次安装时可选组件缺失属正常情况，检查不会启动 Agent 或连接模型。Linux 系统级安装沿用受管服务验收流程。
+
 **第一次在本机运行 Pi：** 安装 Bun，以将要使用 Pi 的普通用户运行以下命令。在 Pi 界面用 `/login` 登录提供商，使用 `/model` 选择模型。
 
 ```sh
@@ -338,7 +340,7 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux instance create NAME --agent pi\|codex [--https-only]` | 注册、隔离并启动实例，默认启用 A2X |
 | `agenux https enable --instance NAME` | 为指定实例部署独立的 HTTPS Consumer |
 | `agenux service start --all` | 启用并启动已注册的系统实例及通过 CLI 部署的 Consumer |
-| `agenux doctor` | 验收系统实例、接入点与运行中的 Consumer |
+| `agenux doctor` | 检查本地 CLI 环境，或验收 Linux 系统实例、接入点与运行中的 Consumer |
 | `agenux upgrade` | 升级 Homebrew、Linux 独立安装或受管系统实例与 HTTPS Consumer |
 | `agenux help [command]` | 显示 CLI 帮助。用 `agenux help consumer` 或 `agenux consumer --help` 查看具体命令。 |
 

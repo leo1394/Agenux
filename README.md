@@ -116,6 +116,8 @@ This installs the programs in `~/.local/bin`. The last command should print usag
 
 ## Quick start
 
+Run `agenux doctor` to check a standalone installation. It reports local Pi dependencies and the default Consumer configuration file without launching tools or connecting to a model. Missing optional components are normal on a new host. On a managed Linux installation, `agenux doctor` verifies the registered services instead.
+
 **Run Pi locally.** Install Bun, then run the commands below as the user who will use Pi. In the Pi interface, use `/login` to sign in to your provider and `/model` to select a model.
 
 ```sh
@@ -338,7 +340,7 @@ Use `agenux --help` to list commands and `agenux COMMAND --help` for details. To
 | `agenux instance create NAME --agent pi\|codex [--https-only]` | Register and start an isolated instance with A2X enabled by default |
 | `agenux https enable --instance NAME` | Deploy a dedicated HTTPS Consumer for the selected runtime |
 | `agenux service start --all` | Enable and start registered system instances and CLI-provisioned Consumers |
-| `agenux doctor` | Check system instances, transports and running Consumers |
+| `agenux doctor` | Check local CLI prerequisites or verify managed Linux instances, transports and running Consumers |
 | `agenux upgrade` | Upgrade Homebrew, standalone Linux or managed instances and HTTPS Consumers |
 | `agenux help [command]` | Show CLI help or open a command page, e.g. `agenux help consumer` or `agenux consumer --help`. |
 

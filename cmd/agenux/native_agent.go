@@ -131,12 +131,13 @@ func nativeAgent(args []string)error{
     selectedRuntime:=""
     if c.config==nil||c.config.Agent==""||c.config.Agent=="pi"{
         if c.config!=nil&&c.config.Runtime!=""{selectedRuntime=c.config.Runtime}else if c.config==nil||c.config.PiEntry==""{
-            entry:=filepath.Join(c.home,"runtime","pi","node_modules",".bin","pi")
+            entry:=localPiEntry(c.home)
             if resolved,e:=filepath.EvalSymlinks(entry);e==nil {
                 if c.config==nil{c.config=&nativeManagementConfig{}}
                 c.config.PiEntry=resolved
             }else{
-                self,e:=os.Executable();if e!=nil{return e};script,e:=runtimeDir(self);if e!=nil{return e};selectedRuntime=filepath.Dir(script)
+                if os.IsNotExist(e){return errors.New("local Pi is not installed; install Bun and run agenux runtime install")}
+                return fmt.Errorf("resolve local Pi entry: %w",e)
             }
         }
     }
