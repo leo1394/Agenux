@@ -1,9 +1,8 @@
 class Agenux < Formula
   desc "Manage remote agent sessions and tasks over SSH"
   homepage "https://github.com/leo1394/agenux"
-  url "https://github.com/leo1394/agenux/archive/cee23075a58ddcb73ffb5fe083f158edcc15a88c.tar.gz"
-  version "1.0.5"
-  sha256 "c32065acd501a8fab8214abca16625cde8a654133a397782948bdf65bc4c4312"
+  url "https://github.com/leo1394/agenux/archive/refs/tags/v1.0.5.tar.gz"
+  sha256 "b1e07a5e8e8eb499d2a65e73c60d70f308f3add93bf693f171922ca80b28edca"
   license "Apache-2.0"
   head "https://github.com/leo1394/agenux.git", branch: "master"
 
