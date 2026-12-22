@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { echo 'Usage: install.sh [--prefix DIR] [--version X.Y.Z]'; }
+usage() { echo 'Usage: install.sh [--system | --prefix DIR] [--version X.Y.Z]'; }
 fail()
 {
   echo "agenux: $*" >&2
   exit 1
 }
-prefix="${HOME}/.local"
+prefix="${HOME:-}/.local"
 version=
+system=0
+custom=0
 while (($#))
 do
   case "$1" in
@@ -16,14 +18,37 @@ do
       usage
       exit 0
       ;;
+    --system)
+      system=1
+      shift
+      ;;
     --prefix | --version)
       [[ $# -ge 2 && -n $2 ]] || fail "missing value for $1"
-      if [[ $1 == --prefix ]]; then prefix=$2; else version=${2#v}; fi
+      if [[ $1 == --prefix ]]
+      then
+        custom=1
+        prefix=$2
+      else
+        version=${2#v}
+      fi
       shift 2
       ;;
     *) fail "unknown option: $1" ;;
   esac
 done
+
+if [[ ${system} == 0 && ${custom} == 0 && -z ${HOME:-} ]]; then fail 'set HOME or choose --prefix'; fi
+if [[ ${system} == 1 ]]
+then
+  [[ ${custom} == 0 && ${EUID} == 0 ]] || fail 'use sudo bash install.sh --system without --prefix'
+  prefix=/usr/local
+  umask 022
+  [[ -d /run/systemd/system && -x /usr/bin/python3 ]] || fail 'system mode requires systemd and Python 3'
+fi
+if [[ ${prefix%/} == /usr/local && -e /var/lib/agenux-deployment ]]
+then
+  fail 'managed system detected; run agenux upgrade'
+fi
 
 platform=$(uname -s)
 [[ ${platform} == Linux ]] || fail 'this installer requires Linux'
@@ -86,6 +111,10 @@ do
   [[ -s "${stage}/${file}" ]] || fail "empty release file: ${file}"
 done
 chmod 755 "${stage}" "${stage}"/bin/*
+if [[ ${system} == 1 ]]
+then
+  "${stage}/bin/agenux" help init >/dev/null || fail 'release does not support system provisioning'
+fi
 release="${root}/${version}-${digest}"
 if [[ ! -d ${release} ]]
 then
@@ -113,3 +142,4 @@ ln -s "${release}" "${switch}/current"
 mv -Tf "${switch}/current" "${root}/current"
 rmdir "${switch}"
 printf 'Installed Agenux %s in %s/bin\n' "${version}" "${prefix}"
+if [[ ${system} == 1 ]]; then "${prefix}/bin/agenux" init; fi

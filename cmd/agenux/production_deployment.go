@@ -21,6 +21,7 @@ var deploymentDigest=regexp.MustCompile(`^[a-f0-9]{64}$`)
 func validDeploymentScope(c candidateDeployment)bool{
     candidate:=c.Version==1&&c.Scope==""&&strings.HasPrefix(c.Core.InstanceName,"go-accept-")&&len(c.Principals)==0&&len(c.Pins)==0
     production:=c.Version==2&&c.Scope=="production"&&!strings.HasPrefix(c.Core.InstanceName,"go-accept-")&&c.Core.InstanceName!="discover"&&len(c.Principals)>0&&len(c.Principals)<=128&&len(c.Pins)>0&&len(c.Pins)<=1024
+    if c.RuntimeOnly{return production&&len(c.Allowed)==0&&len(c.Principals)==1&&len(c.Tasks)==0&&adapter.Lookup(c.Core.AgentType).Text!=adapter.NoText}
     return candidate||production
 }
 func sameDeploymentPrincipals(a,b []identity.Principal)bool{

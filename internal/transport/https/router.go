@@ -50,6 +50,7 @@ type router struct{
     byID,byKey map[string]*target
     next atomic.Uint64
     authority *authority
+    status *http.Server
 }
 
 func NewRouter(cfg RouterConfig,origin string)(*router,error){
@@ -91,6 +92,8 @@ func NewRouter(cfg RouterConfig,origin string)(*router,error){
     if h.auth==nil{return nil,core.ErrConfig}
     authority,err:=h.openAuthority();if err!=nil{return nil,err}
     h.authority=authority
+    h.status,err=openStatus(cfg.Config,h.agentReports)
+    if err!=nil{h.Close();return nil,err}
     return h,nil
 }
 

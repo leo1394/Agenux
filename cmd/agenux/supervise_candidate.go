@@ -33,6 +33,7 @@ type candidateDeployment struct{
     Pins map[string]string
     Core core.Config
     Binary,BrokerBinary,Policy,BrokerSocket,PublicSocket string
+    RuntimeOnly bool `json:",omitempty"`
     Allowed []deployment.Account
     Tasks []task.Profile
 }
@@ -42,7 +43,7 @@ func readCandidateDeployment(path string)(candidateDeployment,error){
     file,err:=os.Open(path);if err!=nil{return c,err};defer file.Close();st,err:=file.Stat();if err!=nil{return c,err}
     if st.Mode().Perm()!=0600||st.Size()>65536{return c,errors.New("invalid candidate deployment file")}
     decoder:=json.NewDecoder(io.LimitReader(file,65537));decoder.DisallowUnknownFields()
-    if decoder.Decode(&c)!=nil||decoder.Decode(new(any))!=io.EOF||!validDeploymentScope(c)||!instanceNamePattern.MatchString(c.Core.InstanceName)||len(c.Allowed)==0||len(c.Allowed)>128{return c,errors.New("invalid candidate deployment")}
+    if decoder.Decode(&c)!=nil||decoder.Decode(new(any))!=io.EOF||!validDeploymentScope(c)||!instanceNamePattern.MatchString(c.Core.InstanceName)||(!c.RuntimeOnly&&len(c.Allowed)==0)||len(c.Allowed)>128{return c,errors.New("invalid candidate deployment")}
     if !c.Core.ValidA2XSlots()||!identity.ValidPrincipalID(c.Core.InstanceID)||!adapter.Lookup(c.Core.AgentType).System()||!filepath.IsAbs(c.Core.Home)||filepath.Clean(c.Core.Home)!=c.Core.Home{return c,errors.New("invalid candidate core binding")}
     for _,binary:=range []string{c.Binary,c.BrokerBinary}{if execution.ValidateAdministratorPath(binary,false)!=nil{return c,errors.New("untrusted candidate binary")}}
     if c.PublicSocket==c.BrokerSocket{return c,errors.New("candidate socket collision")}
@@ -94,6 +95,7 @@ func deploymentRuntime(config candidateDeployment,requireState bool)(core.Runtim
 func superviseCandidate(path string)error{
     config,err:=readCandidateDeployment(path);if err!=nil{return err}
     runtimeConfig,uid,gid,account,err:=candidateRuntime(config);if err!=nil{return err}
+    if config.RuntimeOnly{return superviseRuntime(path,config,runtimeConfig,uid)}
     if err=removeCandidateSocket(config.BrokerSocket,0);err!=nil{return err}
     if err=removeCandidateSocket(config.PublicSocket,0);err!=nil{return err}
     listener,err:=net.ListenUnix("unix",&net.UnixAddr{Name:config.PublicSocket,Net:"unix"});if err!=nil{return err};defer listener.Close()

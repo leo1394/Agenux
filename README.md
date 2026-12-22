@@ -39,6 +39,20 @@ agenux --help
 
 Supports amd64 and arm64. Use `--version X.Y.Z` to select a release.
 
+**System services on a new Linux host**
+
+For releases with system provisioning, use the system installer in place of the user-prefix installation above. This example enables A2X and HTTPS on one Codex instance. Install systemd, Python 3, OpenSSH, acl, iproute2 and bubblewrap first.
+
+```sh
+sudo bash install.sh --system
+sudo agenux instance create codex-main --agent codex
+# Enroll MFA privately, then prepare the Console and Codex credentials
+sudo agenux https enable --instance codex-main
+agenux doctor
+```
+
+For A2X alone, skip `https enable`. For HTTPS alone, add `--https-only` to `instance create` and omit OpenSSH, acl and MFA. Existing hosts continue to use `agenux upgrade`. See the [system deployment guide](SYSTEM-DEPLOYMENT.md).
+
 **Windows support.** Agenux currently has no native Windows build. If you already use WSL 2, you can follow the Linux instructions inside your distribution. This setup has not been tested on WSL 2.
 
 ### Fallback: download and build from source
@@ -164,6 +178,8 @@ Apps use one HTTPS service URL and create sessions with `{}`. The gateway routes
 
 When launching processes separately, set `Route` on each Consumer. For direct access, use `agenux consumer serve --config FILE` with `"RouterEnabled":false` and omit `Route`.
 
+**Agent monitoring.** Set the same absolute `AgentStatusSocket` path in the Router's `gateway.json` (direct mode uses `resource.json`) and Console's `issuer.json` to inspect replicas, slots, queued tasks and the agents used by each grant. Share the socket (0660) and its Agenux-owned directory (0750) only with a dedicated Console group. Never proxy it publicly. Each Consumer records a grant ID digest, device key thumbprint and last execution time in local SQLite. Lookups cover 30 days and subsequent executions remove expired entries.
+
 **Request verification.** In routed mode, the Router verifies the DPoP signature and request binding. For each proof, it calls Console once over a private channel to check the token, device key and replay status. Consumers redeem single-use tickets for authorization. SSE streams recheck access through token introspection. Only Console connects to Redis.
 
 When upgrading, deploy Console first. Remove `RedisSocket`, `RedisUser` and `RedisPassword` from the Agenux resource configuration. Keep the private connection settings. Drain all old HTTPS resource workers and wait at least 66 seconds before routing traffic to the new workers. This prevents reuse of proofs across the two stores.
@@ -238,10 +254,15 @@ Use `agenux --help` to list commands and `agenux COMMAND --help` for details. To
 | `agenux consumer router --config FILE` | Start the shared entry point for one or more Consumers. |
 | `agenux consumer serve --config FILE` | Start one Consumer behind the Router by default. Configure a separate OAuth issuer for login and token lifecycle. |
 | `agenux version` / `agenux --version` / `agenux -v` | Show the CLI version, release date and repository URL |
-| `agenux upgrade` | Upgrade the active Homebrew, standalone Linux or system-managed Linux A2X installation |
+| `agenux init` | Check the system installation and create a missing gateway template |
+| `agenux instance create NAME --agent pi\|codex [--https-only]` | Register and start an isolated instance with A2X enabled by default |
+| `agenux https enable --instance NAME` | Deploy a dedicated HTTPS Consumer for the selected runtime |
+| `agenux service start --all` | Enable and start registered system instances and CLI-provisioned Consumers |
+| `agenux doctor` | Check system instances, transports and running Consumers |
+| `agenux upgrade` | Upgrade Homebrew, standalone Linux or managed instances and HTTPS Consumers |
 | `agenux help [command]` | Show CLI help or open a command page, e.g. `agenux help consumer` or `agenux consumer --help`. |
 
-**Agenux upgrades.** Run `agenux upgrade` as the installation owner. Homebrew and user-prefix Linux installs use their own updater. On managed Linux A2X hosts the CLI checks the latest version before requesting sudo. Drain A2X sessions, HTTPS traffic and pending tasks first. Keep the ingress drained until verification finishes. The upgrade requires Python 3 with SQLite, curl, iproute2, systemd and OpenSSH.
+**Agenux upgrades.** Run `agenux upgrade` as the installation owner. Homebrew and user-prefix Linux installs use their own updater. On managed Linux A2X hosts the CLI checks the latest version before requesting sudo. Drain A2X sessions, HTTPS traffic and pending tasks first. Keep the ingress drained until verification finishes. The upgrade requires Python 3 with SQLite, curl, iproute2 and systemd. A2X hosts also need OpenSSH.
 
 **Share the installed program.** For each system or user systemd unit, use the shared executable directly as the main process, for example `ExecStart=/usr/local/bin/agenux consumer start --config /absolute/path/resource.json`. The same rule applies to `consumer serve` and `consumer router`. Keep the existing unprivileged service account, working directory, private configuration and state. For a system unit set `User=` to the service account. For a user unit keep the user manager running. To migrate a pinned binary or private copy, back up the unit, change only the executable path, reload its manager and restart that unit before upgrading.
 

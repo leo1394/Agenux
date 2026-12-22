@@ -120,6 +120,8 @@ func TestMultiplexSuspendResume(t *testing.T){
     }
     stop()
     if b.live.Load()!=0{t.Fatal("sandbox remained live")}
+    status,err:=g.AgentStatus(context.Background(),[]string{grantReference(access.Grant)})
+    if err!=nil||status.Free!=1||status.Waiting!=1||status.Queued!=0||len(status.Used)!=1||status.Tasks[0].State!="waiting"{t.Fatal("suspended slot",status,err)}
     if _,err=g.Submit(other,beta,"key","beta",muxCurrent);err!=nil{t.Fatal(err)}
     if events:=muxEvents(t,g,other,beta);len(events)!=2||events[0].Text!="beta"{t.Fatal(events)}
     if _,err=g.Events(other,id,&TextCursor{});err!=session.ErrNotFound{t.Fatal("owner leak",err)}

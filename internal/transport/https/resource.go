@@ -29,12 +29,13 @@ type Config struct {
     Applications map[string]Application
     ConsoleTenants []string
     AuthorizationEvents bool
+    AgentStatusSocket string
     Route *ServiceRoute
     tagPool bool
 }
 
 func(c Config)WorkerOnly()bool{
-    return c.Route!=nil&&c.Applications==nil&&c.ConsoleTenants==nil&&c.Secret==""&&c.Issuer==""&&
+    return c.Route!=nil&&c.AgentStatusSocket==""&&c.Applications==nil&&c.ConsoleTenants==nil&&c.Secret==""&&c.Issuer==""&&
         c.Audience==""&&c.IntrospectionURL==""&&c.IntrospectionSocket==""
 }
 

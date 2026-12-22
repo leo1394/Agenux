@@ -112,6 +112,7 @@ func TestRoutedAuthorization(t *testing.T){
     if _,err=NewRouter(bad,origin);err==nil{t.Fatal("allowed shared state")}
     other.StateDir=root+"2"
     rc.Services=append(rc.Services,other)
+    rc.AgentStatusSocket=filepath.Join(dir,"status.sock")
     h,err:=NewRouter(rc,origin);if err!=nil{t.Fatal(err)}
     defer func(){if h!=nil{h.Close()}}()
     if _,e:=NewRouter(rc,origin);e==nil{t.Fatal("two authorities in one directory")}
@@ -140,7 +141,22 @@ func TestRoutedAuthorization(t *testing.T){
         if proofs.Load()-before>1{t.Fatal("proof consumed twice")}
         return out.Body.String()
     }
+    request("POST",statusPath,"alice","{}","",404)
     request("GET","/v1/agents","alice","","",404)
+    readStatus:=func()[]agentReport{
+        t.Helper()
+        transport:=&http.Transport{DisableKeepAlives:true,DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){
+            return (&net.Dialer{}).DialContext(ctx,"unix",rc.AgentStatusSocket)
+        }}
+        req,_:=http.NewRequest("POST","http://localhost"+statusPath,strings.NewReader(`{"Refs":["`+digest([]byte("grant"))+`"]}`))
+        resp,e:=transport.RoundTrip(req);if e!=nil{t.Fatal(e)}
+        defer resp.Body.Close()
+        var data struct{Issuer,Audience string;Agents []agentReport}
+        if resp.StatusCode!=200||json.NewDecoder(resp.Body).Decode(&data)!=nil||data.Issuer!=rc.Issuer||data.Audience!="resource"||len(data.Agents)!=2{t.Fatal("agent response",resp.StatusCode)}
+        if data.Agents[0].Status==nil||data.Agents[0].Status.Instance!="pi-main"||data.Agents[1].Status!=nil{t.Fatal("partial pool response")}
+        return data.Agents
+    }
+    if reports:=readStatus();len(reports[0].Status.Used)!=0||reports[0].Tags[0]!="coding"{t.Fatal("unexpected usage")}
     request("GET","/v1/agents/pi-fast/capabilities","alice","","",404)
     request("GET","/v1/agents/pi-fast/sessions","alice","","",404)
     request("GET","/internal/v1/sessions","alice","","",404)
@@ -183,6 +199,13 @@ func TestRoutedAuthorization(t *testing.T){
     request("POST","/v1/sessions","alice","{}","",503)
     if !strings.Contains(request("GET","/v1/sessions","alice","","",200),session.ID){t.Fatal("lost draining session")}
     request("POST",path,"alice",`{"text":"first"}`,"one",202)
+    deadline:=time.Now().Add(4*time.Second)
+    for{
+        reports:=readStatus()
+        if reports[0].Draining&&len(reports[0].Status.Used)==1{break}
+        if time.Now().After(deadline){t.Fatal("draining agent missing execution record")}
+        time.Sleep(20*time.Millisecond)
+    }
     v,err:=newVerifier(cfg,"",svc.Instance());if err!=nil{t.Fatal(err)}
     target:=h.byID[reg.ID]
     v.target=target.key

@@ -102,6 +102,7 @@ func commitMFAWithService(call func(mfaStateRequest)(mfaStateReply,error),servic
 func mfaAdmin(action string)error{
     name:=os.Getenv("AGENUX_INSTANCE");if name==""{name="default"}
     reader:=hostManagementReader();c,err:=managementContext(reader,name);if err!=nil{return err}
+    if c.production!=nil&&c.production.RuntimeOnly{return errors.New("MFA is unavailable on HTTPS-only instances")}
     return mfaForContext(action,name,reader,c,nil)
 }
 func mfaForContext(action,name string,reader managementReader,c nativeAgentContext,control *mfaServiceControl)error{
