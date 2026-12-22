@@ -33,7 +33,9 @@ func managementContext(reader managementReader,name string)(nativeAgentContext,e
     base,_,_,err:=reader.paths(name);if err!=nil{return result,err}
     var header struct{Scope string};headerErr:=readTrustedManagementConfig(filepath.Join(base,"config.json"),reader.owner,&header)
     if headerErr==nil&&header.Scope=="production"{
-        deployment,e:=readCandidateDeployment(filepath.Join(base,"config.json"));if e!=nil{return result,e};if deployment.Core.InstanceName!=name{return result,errors.New("system instance name mismatch")};_,uid,_,account,e:=deploymentRuntime(deployment,true);if e!=nil{return result,e};if uid==0{return result,errors.New("root control identity refused")};result.production=&deployment;result.account=account;result.home=deployment.Core.Home;result.config=&nativeManagementConfig{discoveryConfig:discoveryConfig{Agent:deployment.Core.AgentType,ServiceUser:account.Username,MFA:true,Transport:"subsystem"},Home:deployment.Core.Home};return result,nil
+        deployment,e:=readCandidateDeployment(filepath.Join(base,"config.json"));if e!=nil{return result,e};if deployment.Core.InstanceName!=name{return result,errors.New("system instance name mismatch")};_,uid,_,account,e:=deploymentRuntime(deployment,true);if e!=nil{return result,e};if uid==0{return result,errors.New("root control identity refused")};result.production=&deployment;result.account=account;result.home=deployment.Core.Home;result.config=&nativeManagementConfig{discoveryConfig:discoveryConfig{Agent:deployment.Core.AgentType,ServiceUser:account.Username,MFA:true,Transport:"subsystem"},Home:deployment.Core.Home}
+        if deployment.RuntimeOnly{result.config.Transport="https";result.config.MFA=false}
+        return result,nil
     }
     if headerErr==nil{return result,errors.New("system instance requires a production deployment")}
     if os.IsNotExist(headerErr){

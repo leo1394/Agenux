@@ -108,6 +108,11 @@ type Pool struct{
 
 func New(slots int,b Budget)*Pool{return &Pool{free:b.Slots(slots),active:map[string]int{},window:window{Budget:b}}}
 
+func(p *Pool)FreeSlots()int{
+    p.mu.Lock();defer p.mu.Unlock()
+    return p.free
+}
+
 func(p *Pool)dispatch(){
     now:=time.Now()
     for p.free>0&&len(p.tree.order)>0&&p.available(now){

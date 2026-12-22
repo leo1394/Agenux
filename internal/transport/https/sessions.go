@@ -90,6 +90,7 @@ func(g *gateway)routes()http.Handler{
     mount("GET /v1/sessions/{id}/events","session:read",g.stream)
     mount("GET /v1/capabilities","session:read",g.capabilities)
     if g.auth.cfg.Route!=nil{
+        mux.Handle("POST "+statusPath,workerStatus(g.service))
         mux.HandleFunc("GET /internal/v1/capabilities",g.poolRead)
         mux.HandleFunc("GET /internal/v1/sessions",g.poolRead)
         mux.HandleFunc("GET /internal/ready",func(w http.ResponseWriter,r *http.Request){w.WriteHeader(204)})

@@ -150,8 +150,10 @@ func upgradeLinux(root,release,self,bootstrap string)error{
             _,statErr:=os.Stat("/var/lib/agenux-deployment")
             if statErr!=nil&&!os.IsNotExist(statErr){return statErr}
             if parts[2]==""||prefix=="/usr/local"&&statErr==nil{
-                lock,e:=deployment.OpenSystemSSH();if e!=nil{return e}
-                defer lock.File.Close()
+                if _,err:=os.Lstat("/etc/ssh/sshd_config");!os.IsNotExist(err){
+                    lock,e:=deployment.OpenSystemSSH();if e!=nil{return e}
+                    defer lock.File.Close()
+                }
                 cmd=systemCommand("/usr/bin/python3","-I","-S","-c",managedUpgrade,release,tag[1],runtime.GOARCH)
             }else{
                 if execution.ValidateAdministratorPath(script,false)!=nil{return errors.New("unsafe system installer")}

@@ -23,6 +23,11 @@ var helpPages=map[string]helpPage{
     "":{
         examples:[]string{"agenux session list","agenux --instance codex-main service status","agenux consumer init"},
         commands:[]helpEntry{
+            {"init","Check the Linux host and prepare private deployment templates.",""},
+            {"instance","Provision a system instance.","[command]"},
+            {"https","Manage a system HTTPS Consumer.","[command]"},
+            {"doctor","Verify registered services and local transport health.",""},
+            {},
             {"agent","Open the native agent CLI for an instance.","[-- AGENT_ARGS...]"},
             {"instances","List registered system or user instances.","[--json]\n--json --accessible\n--user [--json]"},
             {"session","Create, attach to and manage terminal sessions.","[command]"},
@@ -41,6 +46,11 @@ var helpPages=map[string]helpPage{
         },
     },
     "upgrade":{note:"Run as the installation owner. Linux system upgrades request sudo when\nneeded. Drain A2X and HTTPS sessions and tasks before upgrading."},
+    "init":{examples:[]string{"sudo agenux init"},note:"Use the system installation under /usr/local. Existing files are preserved."},
+    "instance":{commands:[]helpEntry{{"create","Create an isolated production instance and start its service.","NAME --agent pi|codex [--user LOGIN | --https-only] [--executable PATH] [--pi-entry PATH]"}}},
+    "instance create":{examples:[]string{"sudo agenux instance create default --agent pi","sudo agenux instance create codex-main --agent codex --https-only"},note:"A2X uses the invoking sudo account by default and requires interactive MFA.\nUse --https-only to publish a runtime without SSH. Pi requires Bun."},
+    "https":{commands:[]helpEntry{{"enable","Start an isolated HTTPS Consumer using a registered runtime.","--instance NAME [--gateway FILE] [--auth-file FILE] [--model ID] [--tags TAGS] [--replicas N] [--max-concurrent N] [--socket-group GROUP]"}}},
+    "https enable":{examples:[]string{"sudo agenux https enable --instance codex-main --auth-file /etc/agenux/auth.json"},note:"Supply the Console gateway in /etc/agenux/gateway.json. Use root-owned 0600 files.\nPi requires --model. Codex defaults to /etc/agenux/auth.json."},
     "agent":{examples:[]string{"agenux --instance codex-main agent","agenux agent -- --help"}},
     "instances":{
         examples:[]string{"sudo agenux instances","agenux instances --json --accessible","agenux instances --user"},
@@ -97,7 +107,7 @@ var helpPages=map[string]helpPage{
     "runtime install":{note:"Executable types include opencode, codex, claude-code, deepseek-harness,\nantigravity, grok-build, kimi-code, codebuddy and zcode."},
     "service":{
         commands:[]helpEntry{
-            {"start","Start the service and enable startup at boot.",""},
+            {"start","Start the service and enable startup at boot.","[--all]"},
             {"stop","Stop temporarily or disable startup with --forever.","[--forever]"},
             {"restart","Restart with saved settings and MFA intact.",""},
             {"status","Show service, transport, startup and MFA settings.",""},

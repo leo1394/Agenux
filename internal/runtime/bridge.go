@@ -2,6 +2,7 @@ package agentruntime
 
 import (
     "agenux-cli/internal/adapter"
+    "agenux-cli/internal/platform"
     "context"
     "errors"
     "fmt"
@@ -57,14 +58,8 @@ func(r RuntimeRevisions) upgradeBridge(ctx context.Context,version string,check,
     }
     dest:=filepath.Join(r.Root,version)
     if _,err=os.Lstat(dest);os.IsNotExist(err){
-        cmd:=sandbox.command(ctx,r.Native.Executable,spec.InstallArgs(version)...)
-        if err=cmd.Run();err!=nil{return fmt.Errorf("install %s %s as nobody: %w",spec.Name,version,err)}
         stage,err:=os.MkdirTemp(r.Root,".stage-");if err!=nil{return err};defer os.RemoveAll(stage)
-        tarCmd:=sandbox.dependencyArchive(ctx);pipe,err:=tarCmd.StdoutPipe();if err!=nil{return err}
-        if err=tarCmd.Start();err!=nil{return err};err=extractDependencies(pipe,stage);pipe.Close();waitErr:=tarCmd.Wait();if err!=nil{return err};if waitErr!=nil{return waitErr}
-        if err=os.Chmod(stage,0755);err!=nil{return err}
-        digest,err:=treeDigest(stage);if err!=nil{return err};if err=AtomicRuntimeFile(filepath.Join(stage,"tree.sha256"),[]byte(digest));err!=nil{return err}
-        if err=r.probe(ctx,sandbox,filepath.Join(stage,spec.Entry),version);err!=nil{return err}
+        if err=r.stageBridge(ctx,sandbox,stage,version);err!=nil{return err}
         if check{return nil}
         if err=os.Rename(stage,dest);err!=nil{return err}
     }else if err!=nil{return err}else{
@@ -75,4 +70,32 @@ func(r RuntimeRevisions) upgradeBridge(ctx context.Context,version string,check,
     if err=ctx.Err();err!=nil{return err}
     if pin{if err=r.setAuto(false);err!=nil{return err}}
     return r.activate(selection.Active,version)
+}
+
+func(r RuntimeRevisions)stageBridge(ctx context.Context,sandbox sandbox,stage,version string)error{
+    spec:=adapter.Lookup(r.Native.Type).Package
+    var err error
+    cmd:=sandbox.command(ctx,r.Native.Executable,spec.InstallArgs(version)...)
+    if err=cmd.Run();err!=nil{return fmt.Errorf("install %s %s as nobody: %w",spec.Name,version,err)}
+    tarCmd:=sandbox.dependencyArchive(ctx);pipe,err:=tarCmd.StdoutPipe();if err!=nil{return err}
+    if err=tarCmd.Start();err!=nil{return err};err=extractDependencies(pipe,stage);pipe.Close();waitErr:=tarCmd.Wait();if err!=nil{return err};if waitErr!=nil{return waitErr}
+    if err=os.Chmod(stage,0755);err!=nil{return err}
+    digest,err:=treeDigest(stage);if err!=nil{return err};if err=AtomicRuntimeFile(filepath.Join(stage,"tree.sha256"),[]byte(digest));err!=nil{return err}
+    if err=r.probe(ctx,sandbox,filepath.Join(stage,spec.Entry),version);err!=nil{return err}
+    return nil
+}
+
+// InstallBridge uses the same unprivileged package installation and probe as
+// upgrades, but does not require a deployed selector on a new machine.
+func InstallBridge(ctx context.Context,n adapter.Profile,dest string)error{
+    if os.Geteuid()!=0||!filepath.IsAbs(dest)||filepath.Clean(dest)!=dest||!adapter.Lookup(n.Type).UsesBridge(){return ErrIsolation}
+    for _,file:=range []string{n.Executable,n.Bridge}{if platform.RootPath(file,false)!=nil{return ErrIsolation}}
+    if platform.RootPath(filepath.Dir(dest),true)!=nil{return ErrIsolation}
+    if _,err:=os.Lstat(dest);!os.IsNotExist(err){return ErrIsolation}
+    version,err:=adapter.Lookup(n.Type).Package.Resolve(ctx,"latest");if err!=nil{return err}
+    sandbox,err:=newSandbox();if err!=nil{return err};defer os.RemoveAll(sandbox.dir)
+    stage,err:=os.MkdirTemp(filepath.Dir(dest),".stage-");if err!=nil{return err};defer os.RemoveAll(stage)
+    r:=RuntimeRevisions{Native:n}
+    if err=r.stageBridge(ctx,sandbox,stage,version);err!=nil{return err}
+    return os.Rename(stage,dest)
 }

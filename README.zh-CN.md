@@ -39,6 +39,20 @@ agenux --help
 
 支持 amd64 和 arm64。使用 `--version X.Y.Z` 指定版本。
 
+**新设备上的系统服务**
+
+在提供统一部署命令的发行版上，使用系统安装器取代上面的用户目录安装。以下示例给同一个 Codex 实例启用 A2X 和 HTTPS。先准备 systemd、Python 3、OpenSSH、acl、iproute2 和 bubblewrap。
+
+```sh
+sudo bash install.sh --system
+sudo agenux instance create codex-main --agent codex
+# 在私有终端完成 MFA，再按部署指南准备 Console 与 Codex 凭据
+sudo agenux https enable --instance codex-main
+agenux doctor
+```
+
+仅使用 A2X 时跳过 `https enable`。仅使用 HTTPS 时给 `instance create` 添加 `--https-only`，无需 OpenSSH、acl 和 MFA。已有设备继续运行 `agenux upgrade`。详见[部署与验收指南](SYSTEM-DEPLOYMENT.md)。
+
 **Windows 平台说明**　Agenux 目前不支持原生 Windows。已使用 WSL 2 的用户可在其 Linux 发行版内参考上述 Linux 安装步骤；该环境尚未实机验收。
 
 ### 备选：下载源码并编译
@@ -164,6 +178,8 @@ Agenux 在 Agent 所在的主机上实现 [Agent-to-Execution（A2X）协议](ht
 
 分进程部署时为每个 Consumer 配置 `Route`。如需直连，使用 `agenux consumer serve --config FILE`，设置 `"RouterEnabled":false` 并省略 `Route`。
 
+**Agent 管理**。在 Router 的 `gateway.json`（直连时使用 `resource.json`）和 Console 的 `issuer.json` 中设置相同的 `AgentStatusSocket` 绝对路径，即可查看副本、槽位、排队任务和授权实际使用的 Agent。套接字权限为 0660，父目录由 Agenux 持有，仅与 Console 的专用组共享（0750）。禁止公开转发。Consumer 在本地 SQLite 中记录执行过的授权 ID 摘要、设备公钥指纹和最近执行时间。查询窗口为 30 天，后续执行会清理过期记录。
+
 **请求验证。** 路由模式下，Router 校验 DPoP 签名和请求绑定。每份证明由 Console 通过私有接口核对一次令牌、设备密钥和重放状态。Consumer 通过一次性票据取得授权，SSE 期间通过内省持续复核。只有 Console 连接 Redis。
 
 升级时先更新 Console。从 Agenux 资源服务配置移除 `RedisSocket`、`RedisUser` 和 `RedisPassword`，保留私有连接设置。所有旧版 HTTPS 资源进程停止接收请求并处理完已有请求后，至少等待 66 秒再向新版转发流量，避免切换存储期间重复接受同一份证明。
@@ -238,10 +254,15 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux consumer router --config FILE` | 启动一个或多个 Consumer 共用的路由入口。 |
 | `agenux consumer serve --config FILE` | 启动单个 Consumer，默认接入 Router。登录、发令牌、刷新和撤销由独立 OAuth 授权服务负责。 |
 | `agenux version` / `agenux --version` / `agenux -v` | 显示 CLI 版本、发布日期及项目地址 |
-| `agenux upgrade` | 升级当前 Homebrew、Linux 独立安装或系统托管的 Linux A2X 服务 |
+| `agenux init` | 检查系统安装并创建缺失的网关模板 |
+| `agenux instance create NAME --agent pi\|codex [--https-only]` | 注册、隔离并启动实例，默认启用 A2X |
+| `agenux https enable --instance NAME` | 为指定实例部署独立的 HTTPS Consumer |
+| `agenux service start --all` | 启用并启动已注册的系统实例及通过 CLI 部署的 Consumer |
+| `agenux doctor` | 验收系统实例、接入点与运行中的 Consumer |
+| `agenux upgrade` | 升级 Homebrew、Linux 独立安装或受管系统实例与 HTTPS Consumer |
 | `agenux help [command]` | 显示 CLI 帮助。用 `agenux help consumer` 或 `agenux consumer --help` 查看具体命令。 |
 
-**升级 Agenux**。使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。托管 A2X 的 Linux 主机会先检查新版本，需要提权时才调用 sudo。升级前排空 A2X 会话、HTTPS 流量和待处理任务，验证通过后再恢复流量。升级依赖带 SQLite 的 Python 3、curl、iproute2、systemd 和 OpenSSH。
+**升级 Agenux**。使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。托管 A2X 的 Linux 主机会先检查新版本，需要提权时才调用 sudo。升级前排空 A2X 会话、HTTPS 流量和待处理任务，验证通过后再恢复流量。升级依赖带 SQLite 的 Python 3、curl、iproute2 和 systemd。启用 A2X 的主机还需要 OpenSSH。
 
 **共用安装程序**。系统级和用户级 systemd 服务都应直接使用共享程序作为主进程，例如 `ExecStart=/usr/local/bin/agenux consumer start --config /绝对路径/resource.json`。`consumer serve` 和 `consumer router` 同样适用。保留原有非特权账号、工作目录、私有配置和状态目录。系统级服务通过 `User=` 指定服务账号，用户级服务需保持用户管理器运行。迁移固定版本或独立副本时，先备份服务定义，只替换启动命令中的程序路径，重新加载对应的 systemd 管理器并重启该服务，再执行升级。
 

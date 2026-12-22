@@ -22,8 +22,8 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "1.0.3"
-var versionDate = "2026-12-19"
+var version = "1.0.4"
+var versionDate = "2026-12-22"
 const repositoryURL = "https://github.com/leo1394/agenux"
 
 type manifest struct {
@@ -84,6 +84,9 @@ func run(args []string)error{
         if len(args)!=4 || args[1]!="serve" || args[2]!="--config"{return errors.New("usage: agenux consumer init|start [--config FILE] or agenux consumer serve|router --config FILE")}
         return serveConsumer(args[3])
     }
+    if args[0]=="init"||args[0]=="instance"||args[0]=="https"||args[0]=="service"&&len(args)==3&&args[1]=="start"&&args[2]=="--all"||args[0]=="doctor"&&systemInstall(self){
+        return deployHost(self,args)
+    }
     if handled,e:=dispatchUserInstance(args);handled{return e}
     if args[0]=="upgrade"{return upgradeCLI(self,args[1:])}
     if args[0]=="runtime" {
@@ -92,6 +95,7 @@ func run(args []string)error{
     }
     if args[0]=="mfa-state-worker"{if len(args)!=2{return errMFAAdmin};return runMFAStateWorker(args[1],os.Stdin,os.Stdout)}
     if args[0]=="installation"{ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer cancel();return deployment.RunProductionInstall(ctx,args[1:],os.Stdout)}
+    if args[0]=="deployment-helper"{return deploymentHelper(args[1:])}
     if args[0]=="deployment"{return productionDeploymentCommand(args[1:],os.Stdout)}
     if args[0]=="service-stdio"{if len(args)!=3||args[1]!="--socket"{return errors.New("usage: agenux service-stdio --socket ABS")};return candidateStdio(args[2],os.Stdin,os.Stdout)}
     if args[0]=="candidate-deployment"{return candidateDeploymentCommand(args[1:],os.Stdout)}

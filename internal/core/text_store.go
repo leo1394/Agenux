@@ -45,6 +45,9 @@ func(g *TextService)openConversations()error{
         if err=recoverTasks(tx);err!=nil{return err}
     default:return session.ErrState
     }
+    // Additive metadata only. Existing conversations have no provable grant attribution.
+    if _,err=tx.Exec(`CREATE TABLE IF NOT EXISTS agent_usage(ref TEXT PRIMARY KEY,device TEXT NOT NULL,seen INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS agent_usage_time ON agent_usage(seen)`);err!=nil{return err}
     if err=tx.Commit();err!=nil{return err}
     if schema==0{return store.SaveJSON(marker,1)}
     return store.SyncDir(g.root)

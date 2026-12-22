@@ -12,6 +12,7 @@ import (
     "encoding/json"
     "time"
     "sync"
+    "sync/atomic"
 )
 
 // MaxPending covers all admitted work, including suspended calls, so every
@@ -35,6 +36,8 @@ type textJob struct{
     channel *hostChannel
     class scheduler.Class
     start time.Time
+    message,grantRef,device string
+    queued atomic.Bool
     requests,tokens int64
     exclusive *consumerstats.Meter
     unpin func()
@@ -53,6 +56,9 @@ func(g *TextService)admit(m session.Manager,h session.TextHandle,row session.Tex
     size:=len(t.Input)+len(page)+len(raw)+len(t.Attachments)*64
     if g.pending>=cfg.MaxPending||size>cfg.MaxPendingBytes-g.pendingBytes{return "",session.ErrLimit}
     j:=&textJob{page:page,service:g,manager:m,handle:h,current:current,start:time.Now()}
+    j.queued.Store(limits.HTTPSSlotMode==SlotMultiplexed)
+    j.message,j.device=t.ID,a.Thumb
+    if a.Grant!=""&&a.Thumb!=""{j.grantRef=grantReference(a.Grant)}
     j.class.Keys=[3]string{textDigest("tenant",tenant),textDigest("app",tenant,app),m.Owner()}
     j.class.Cost=1+size/8192
     j.class.TenantWeight=cfg.TenantWeights[tenant]
@@ -130,9 +136,17 @@ func(j *textJob)Close(){if j.unpin!=nil{j.unpin()}}
 
 func(j *textJob)beginStep(mid,from string)error{
     next:=j.epoch+1
-    result,err:=j.service.db.Exec("UPDATE tasks SET state='running',epoch=?,checkpoint=NULL,result=NULL WHERE mid=? AND state=? AND epoch=?",next,mid,from,j.epoch)
+    tx,err:=j.service.db.Begin();if err!=nil{return err}
+    defer tx.Rollback()
+    result,err:=tx.Exec("UPDATE tasks SET state='running',epoch=?,checkpoint=NULL,result=NULL WHERE mid=? AND state=? AND epoch=?",next,mid,from,j.epoch)
     if err!=nil{return err}
     if n,_:=result.RowsAffected();n!=1{return session.ErrState}
+    if j.epoch==0&&j.grantRef!=""{
+        now:=time.Now().Unix()
+        if _,err=tx.Exec("DELETE FROM agent_usage WHERE seen<?",now-agentHistorySeconds);err!=nil{return err}
+        if _,err=tx.Exec("INSERT OR REPLACE INTO agent_usage(ref,device,seen) VALUES(?,?,?)",j.grantRef,j.device,now);err!=nil{return err}
+    }
+    if err=tx.Commit();err!=nil{return err}
     if j.checkpointBytes!=0{
         j.service.mu.Lock()
         j.charge(-j.checkpointBytes)
@@ -157,9 +171,11 @@ func(j *textJob)Complete(ctx context.Context,stub *session.TextSession,bind func
     for{
         queued,cancel:=context.WithDeadline(ctx,deadline)
         step,meter:=consumerstats.WithMeter(ctx,j.start)
+        j.queued.Store(true)
         release,err:=g.pool.Acquire(queued,j.class,j.epoch!=0,meter)
         cancel()
         if err!=nil{return err}
+        j.queued.Store(false)
         err=j.execute(step,stub,bind,emit)
         j.requests+=meter.Requests.Load()
         j.tokens+=meter.Tokens.Load()

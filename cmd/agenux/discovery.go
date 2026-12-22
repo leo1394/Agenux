@@ -60,6 +60,7 @@ func readDiscoveryConfig(path string,owner uint32)(discoveryConfig,error){
     c.Agent=d.Core.AgentType
     c.Transport="subsystem"
     c.MFA=true
+    if d.RuntimeOnly{c.Transport="https";c.MFA=false}
     c.ServiceUser="isolated-control"
     c.Identities=map[string]string{}
     for _,account:=range d.Allowed{c.Users=append(c.Users,account.Name);c.Identities[account.Name]=account.Identity}

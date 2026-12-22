@@ -85,6 +85,7 @@ func(h *router)openAuthority()(*authority,error){
 func(h *router)ConnState(c net.Conn,state http.ConnState){measuredHandler{}.ConnState(c,state)}
 
 func(h *router)Close(){
+    if h.status!=nil{h.status.Close()}
     h.authority.server.Close()
     h.auth.client.CloseIdleConnections()
     h.authority.lock.Close()

@@ -186,6 +186,69 @@ class Managed(unittest.TestCase):
             self.assertNotIn("https_proxy", os.environ)
         self.assertEqual(calls, ["SHA256SUMS", "agenux_1.0.1_linux_amd64.tar.gz"])
 
+    def runtime_only(self, binding):
+        src = Path(json.loads(binding.read_bytes())["Config"])
+        cfg = json.loads(src.read_bytes())
+        cfg.update(RuntimeOnly=True, Allowed=[])
+        src.write_bytes(self.m["encode"](cfg))
+        binding.write_bytes(self.binding(src))
+        admission = src.parent / "admission.json"
+        meta = json.loads(admission.read_bytes())
+        meta["ConfigSHA256"] = self.m["digest"](src.read_bytes())
+        admission.write_bytes(self.m["encode"](meta))
+
+    def test_pi_bridge_rebind_preserves_source_policy(self):
+        for release in (self.old, self.new):
+            bridge = release / "libexec/agenux/bridge.ts"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_text(release.name)
+        prior = self.old / "libexec/agenux/bridge.ts"
+        policy = self.root / "policy.json"
+        policy.write_text(json.dumps({"profiles": [{"native": {"Bridge": str(prior)}}]}))
+        original = policy.read_bytes()
+        binding = self.bindings[0]
+        src = Path(json.loads(binding.read_bytes())["Config"])
+        config = json.loads(src.read_bytes())
+        config["Core"]["AgentType"] = "pi"
+        config["Policy"] = str(policy)
+        for path in (policy, prior):
+            config["Pins"][str(path)] = self.m["digest"](path.read_bytes())
+        src.write_bytes(self.m["encode"](config))
+        self.runtime_only(binding)
+        self.upgrade()
+        active = json.loads(Path(json.loads(binding.read_bytes())["Config"]).read_bytes())
+        updated = Path(active["Policy"])
+        self.assertNotEqual(policy, updated)
+        self.assertEqual(policy.read_bytes(), original)
+        self.assertEqual(active["Pins"][str(updated)], self.m["digest"](updated.read_bytes()))
+        self.assertIn(str(bridge), updated.read_text())
+        self.assertNotIn(str(prior), active["Pins"])
+
+    def test_https_only_without_openssh(self):
+        for binding in self.bindings:
+            self.runtime_only(binding)
+        self.m["sshd"].unlink()
+        self.m["discovery"].unlink()
+        (self.m["units"] / "agenux-discovery.service").unlink()
+        def no_ssh(*args):
+            self.assertNotIn(args[0], ("ss", "/usr/sbin/sshd"))
+            return self.run_command(*args)
+        self.m["run"] = no_ssh
+        self.pool()
+        self.upgrade()
+        self.assertEqual(self.restarts, [self.new])
+        self.assertFalse(self.m["sshd"].exists())
+        self.assertEqual(len(self.running), 2)
+
+    def test_mixed_registration(self):
+        self.runtime_only(self.bindings[0])
+        self.m["sshd"].write_text(self.ssh.splitlines()[1] + "\\n")
+        before, after, services, sockets = self.m["plan"](self.old, self.new)
+        self.assertEqual(len(sockets), 1)
+        self.assertEqual(sockets[0][0], "/run/other")
+        self.assertEqual(len(services), 3)
+        self.assertNotIn(b"Subsystem agenux ", after[self.m["sshd"]])
+
     def test_success(self):
         self.upgrade()
         self.assertEqual((self.root / "current").resolve(), self.new)

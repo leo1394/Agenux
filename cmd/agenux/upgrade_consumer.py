@@ -23,7 +23,7 @@ def owns(line, pid):
     return "pid=" + str(pid) + "," in line
 
 
-def inspect(pid, binary, idle):
+def inspect(pid, binary, idle, instance=""):
     require(os.geteuid() != 0)
     proc = Path("/proc") / pid
     require(os.path.samefile(proc / "exe", binary))
@@ -40,6 +40,9 @@ def inspect(pid, binary, idle):
         return {k.lower(): v for k, v in json.loads(raw).items()}
 
     config = read(path)
+    if instance:
+        require(mode == "start" and path == Path("/var/lib/agenux-host") / ("https." + instance) / "resource.json")
+        require(config["runtime"]["Instance"] == instance)
     gateway = read(path.with_name("gateway.json")) if mode == "start" else config
     workers = []
     if mode == "start":
@@ -85,4 +88,4 @@ def inspect(pid, binary, idle):
 
 
 if __name__ == "__main__":
-    print(inspect(sys.argv[1], sys.argv[2], sys.argv[3] == "idle"))
+    print(inspect(sys.argv[1], sys.argv[2], sys.argv[3] == "idle", *sys.argv[4:]))

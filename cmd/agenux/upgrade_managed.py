@@ -1,4 +1,5 @@
 """Linux production upgrade. Embedded in the CLI, run isolated under the SSH installer lock."""
+import fcntl
 import hashlib
 import json
 import os
@@ -70,6 +71,14 @@ def fetch(url, path, env):
     run("/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
         "--connect-timeout", "15", "--max-time", "180", "--max-filesize", "134217728",
         "-o", path, url, env=env)
+
+
+def lock_host(root):
+    # Held until the isolated installer exits. Also serialize first registration
+    # with an upgrade when there is no SSH daemon on the machine.
+    fd = os.open(trusted(root), os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
 
 
 def stage_release(root, version, arch):
@@ -144,10 +153,25 @@ def rebind(name, binding, old, new):
         prior, next_path = old / "bin" / program, new / "bin" / program
         require(config[key] == str(prior) and config["Pins"][str(prior)] == digest(trusted(prior).read_bytes()),
                 "Active executable pin mismatch: " + name)
+        del config["Pins"][str(prior)]
         config[key] = str(next_path)
         config["Pins"][str(next_path)] = digest(trusted(next_path).read_bytes())
     directory = Path(tempfile.mkdtemp(dir=management, prefix="upgrade-" + name + "-"))
     dest = directory / "config.json"
+    bridge = old / "libexec/agenux/bridge.ts"
+    if config["Core"].get("AgentType") == "pi" and str(bridge) in config["Pins"]:
+        policy = trusted(Path(config["Policy"]))
+        raw = policy.read_bytes()
+        require(config["Pins"][str(policy)] == digest(raw) and
+                config["Pins"][str(bridge)] == digest(trusted(bridge).read_bytes()), "Pi policy pin mismatch")
+        next_bridge = trusted(new / "libexec/agenux/bridge.ts")
+        updated = directory / "policy.json"
+        require(os.fsencode(bridge) in raw, "Missing pinned Pi bridge")
+        atomic(updated, raw.replace(os.fsencode(bridge), os.fsencode(next_bridge)))
+        del config["Pins"][str(bridge)], config["Pins"][str(policy)]
+        config["Policy"] = str(updated)
+        for path in (updated, next_bridge):
+            config["Pins"][str(path)] = digest(path.read_bytes())
     atomic(dest, encode(config))
     binary = new / "bin/agenux"
     check = json.loads(run(binary, "deployment", "preflight", "--config", dest))
@@ -171,20 +195,26 @@ def plan(old, new):
         before[path] = path.read_bytes()
         return before[path]
     prior, binary = old / "bin/agenux", new / "bin/agenux"
-    ssh = read(sshd)
+    ssh = None
     for name, binding in registrations().items():
         label = "agenux" if name == "default" else "agenux-" + name
         config, source, dest, after[binding] = rebind(name, read(binding), old, new)
         unit = units / (label + ".service")
         after[unit] = replace_once(replace_once(read(unit), prior, binary), source, dest)
         services.append(unit.name)
+        if config.get("RuntimeOnly"):
+            print(name, "HTTPS runtime preflight OK", flush=True)
+            continue
+        if ssh is None:
+            ssh = read(sshd)
         sockets.append((config["PublicSocket"], config["Allowed"][0]))
         key = "Subsystem " + label + " "
         ssh = replace_once(ssh, key + str(prior) + " service-stdio", key + str(binary) + " service-stdio")
         print(name, "preflight OK", flush=True)
-    after[sshd] = ssh
+    if ssh is not None:
+        after[sshd] = ssh
     disc = units / "agenux-discovery.service"
-    if disc.exists() or discovery.exists():
+    if sockets and (disc.exists() or discovery.exists()):
         after[disc] = replace_once(read(disc), prior, binary)
         after[discovery] = replace_once(read(discovery), prior, binary)
         services.append(disc.name)
@@ -196,6 +226,8 @@ def ctl(*args):
 
 
 def idle(sockets):
+    if not sockets:
+        return
     active = run("ss", "-Hx", "state", "established").split()
     for path, _ in sockets:
         require(path.encode() not in active, "Active A2X connections, drain before upgrading")
@@ -260,7 +292,7 @@ def consumers(release):
     return {service: value[1] for service, value in sorted(result.items(), key=lambda item: item[1])}
 
 
-def check_consumer(service, pid, release, idle):
+def check_consumer(service, pid, release, idle, instance=""):
     unit, uid, user = service
     require(pid.isdecimal() and pid != "0" and consumer_process(pid, release) == service,
             f"Unexpected Consumer process: {unit}")
@@ -275,7 +307,7 @@ def check_consumer(service, pid, release, idle):
             f"Expected shared ExecStart for {unit}")
     try:
         result = as_owner(uid, "/usr/bin/python3", "-I", "-S", "-c", consumer_probe,
-                          pid, release / "bin/agenux", "idle" if idle else "ready").strip()
+                          pid, release / "bin/agenux", "idle" if idle else "ready", instance).strip()
     except RuntimeError as error:
         raise RuntimeError(f"Check {unit} health, configuration and pending connections/tasks") from error
     require(re.fullmatch(b"[a-f0-9]{64}", result), f"Invalid Consumer check: {unit}")
@@ -325,6 +357,14 @@ def verify(release, services, sockets):
         ctl("is-active", "--quiet", unit)
         pid = ctl("show", "-p", "MainPID", "--value", unit)
         require(os.path.samefile("/proc/" + pid + "/exe", release / "bin/agenux"), "Wrong service binary: " + unit)
+        if unit != "agenux-discovery.service":
+            name = "default" if unit == "agenux.service" else unit[7:-8]
+            base = management if name == "default" else management / "instances" / name
+            source = trusted(Path(json.loads(trusted(base / "production.json").read_bytes())["Config"]))
+            config = json.loads(source.read_bytes())
+            if config.get("RuntimeOnly"):
+                require(trusted(source.parent / "ready").read_bytes() == b"ready\n", "Runtime not ready")
+                run(release / "bin/agenux", "deployment-helper", "binding", name, config["Core"]["InstanceID"])
     for path, account in sockets:
         require(account["UID"] > 0 and pwd.getpwnam(account["Name"]).pw_uid == account["UID"], "Login changed")
         run("runuser", "-u", account["Name"], "--", "/usr/bin/python3", "-I", "-S", "-c", probe, path)
@@ -333,7 +373,8 @@ def verify(release, services, sockets):
 
 
 def restart(release, services, sockets, ssh_unit):
-    run("/usr/sbin/sshd", "-t")
+    if ssh_unit:
+        run("/usr/sbin/sshd", "-t")
     ctl("daemon-reload")
     ctl("restart", *services)
     for attempt in range(30):
@@ -344,7 +385,8 @@ def restart(release, services, sockets, ssh_unit):
         except (RuntimeError, OSError):
             if attempt == 29:
                 raise
-    ctl("reload", ssh_unit)
+    if ssh_unit:
+        ctl("reload", ssh_unit)
 
 
 def switch(release):
@@ -359,13 +401,15 @@ def apply(old, new, before, after, services, sockets, backup):
     require(before.keys() == after.keys(), "Incomplete transaction")
     for unit in services:
         require(ctl("show", "-p", "FragmentPath", "--value", unit) == str(units / unit), "Unexpected systemd unit")
-    ssh_unit = "ssh.service"
-    if ctl("show", "-p", "LoadState", "--value", ssh_unit) == "not-found":
-        ssh_unit = "sshd.service"
-    ctl("is-active", "--quiet", ssh_unit)
-    run("/usr/sbin/sshd", "-t")
-    atomic(backup / "sshd.next", after[sshd])
-    run("/usr/sbin/sshd", "-t", "-f", backup / "sshd.next")
+    ssh_unit = None
+    if sockets:
+        ssh_unit = "ssh.service"
+        if ctl("show", "-p", "LoadState", "--value", ssh_unit) == "not-found":
+            ssh_unit = "sshd.service"
+        ctl("is-active", "--quiet", ssh_unit)
+        run("/usr/sbin/sshd", "-t")
+        atomic(backup / "sshd.next", after[sshd])
+        run("/usr/sbin/sshd", "-t", "-f", backup / "sshd.next")
     verify(old, services, sockets)
     manifest = {}
     for index, (path, data) in enumerate(before.items()):
@@ -430,6 +474,7 @@ def main(old, version, arch):
     os.umask(0o077)
     trusted(old)
     root = old.parent
+    lock_host(root)
     require((root / "current").is_symlink() and (root / "current").resolve() == old, "Active installation changed")
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and arch in ("amd64", "arm64"), "Invalid release")
     for name in programs:

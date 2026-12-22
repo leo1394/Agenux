@@ -76,6 +76,9 @@ func runConsumer(c consumerConfig,expectedInstance string,ready func()error)erro
     }
     handler,err:=consumerhttp.Handler(c.Config,c.Origin,service)
     if err!=nil{return err}
+    status,err:=consumerhttp.DirectStatus(c.Config,service)
+    if err!=nil{return err}
+    if status!=nil{defer status.Close()}
     return c.Serve(handler)
 }
 
