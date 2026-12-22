@@ -342,7 +342,11 @@ Guard 通过 `guard_status` 或 `guard_services` 获取当前绑定。调用 `gu
 | `agenux upgrade` | 升级 Homebrew、Linux 独立安装或受管系统实例与 HTTPS Consumer |
 | `agenux help [command]` | 显示 CLI 帮助。用 `agenux help consumer` 或 `agenux consumer --help` 查看具体命令。 |
 
-**升级 Agenux**。使用安装账号运行 `agenux upgrade`。Homebrew 和 Linux 用户目录安装沿用各自的更新方式。托管 A2X 的 Linux 主机会先检查新版本，需要提权时才调用 sudo。升级前排空 A2X 会话、HTTPS 流量和待处理任务，验证通过后再恢复流量。升级依赖带 SQLite 的 Python 3、curl、iproute2 和 systemd。启用 A2X 的主机还需要 OpenSSH。
+**macOS 升级**。先排空 A2X 会话和任务，再用 Homebrew 安装账号执行 `agenux upgrade`，不要给整条命令加 sudo。仅安装 CLI 时只更新 Homebrew。使用官方 tap、Apple Silicon 瓶装包和系统 Python 3 的受管主机会同步更新已注册的 launchd A2X 实例、发现服务和 SSH 子系统入口。系统版本落后时才会请求管理员授权，独立从 GitHub 查询正式包摘要，核验后备份并切换。保留各实例配置、隔离账号、数据目录和停用状态，不启动 HTTPS Consumer。
+
+从 v1.0.5 及更早版本首次迁移时，先运行 `brew update && brew upgrade leo1394/agenux/agenux`，再运行 `agenux upgrade`。此后只需后者。若系统切换失败，升级器会尝试恢复原服务，Homebrew CLI 保留新版。解决报错后再次执行同一命令即可补齐系统版本。用 `agenux version` 和 `agenux discover` 核对版本和实例。
+
+**Linux 升级**。使用安装账号运行 `agenux upgrade`。托管 A2X 的 Linux 主机会先检查新版本，需要提权时才调用 sudo。升级前排空 A2X 会话、HTTPS 流量和待处理任务，验证通过后再恢复流量。升级依赖带 SQLite 的 Python 3、curl、iproute2 和 systemd。启用 A2X 的主机还需要 OpenSSH。
 
 **共用安装程序**。系统级和用户级 systemd 服务都应直接使用共享程序作为主进程，例如 `ExecStart=/usr/local/bin/agenux consumer start --config /绝对路径/resource.json`。`consumer serve` 和 `consumer router` 同样适用。保留原有非特权账号、工作目录、私有配置和状态目录。系统级服务通过 `User=` 指定服务账号，用户级服务需保持用户管理器运行。迁移固定版本或独立副本时，先备份服务定义，只替换启动命令中的程序路径，重新加载对应的 systemd 管理器并重启该服务，再执行升级。
 

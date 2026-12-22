@@ -18,7 +18,7 @@ import (
 
 func upgradeCLI(self string,args []string) error {
     if len(args)==1 && (args[0]=="--help" || args[0]=="-h") {
-        fmt.Println("Usage: agenux upgrade\nUpgrade the installed CLI and managed Linux A2X and HTTPS services. Drain sessions and tasks first.")
+        fmt.Println("Usage: agenux upgrade\nUpgrade the CLI, managed A2X and Discovery services on macOS and Linux, and Linux HTTPS Consumers. Drain sessions and tasks first.")
         return nil
     }
     if len(args)==1&&args[0]=="--bootstrap"{
@@ -49,7 +49,10 @@ func upgradeCLI(self string,args []string) error {
             cellar,err:=exec.Command(brew,"--cellar",formula).Output()
             if err!=nil{return err}
             dir,err:=filepath.EvalSymlinks(strings.TrimSpace(string(cellar)))
-            if err==nil && dir==root {cmd=exec.Command(brew,"upgrade",formula);break}
+            if err==nil && dir==root {
+                if runtime.GOOS=="darwin"{return upgradeHomebrewMac(brew,formula,root)}
+                cmd=exec.Command(brew,"upgrade",formula);break
+            }
         }
         if cmd==nil{return errors.New("Homebrew could not identify the formula owning this executable")}
     }else if filepath.Base(root)=="agenux" && filepath.Base(filepath.Dir(root))=="lib" {
