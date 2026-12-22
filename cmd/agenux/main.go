@@ -6,14 +6,11 @@ import (
     "context"
     "os/signal"
     "bytes"
-    "encoding/json"
     "errors"
     "fmt"
     "io"
     "net"
     "os"
-    "os/exec"
-    "bufio"
     "path/filepath"
     "regexp"
     "strings"
@@ -22,7 +19,7 @@ import (
     "gopkg.in/yaml.v3"
 )
 
-var version = "1.0.6"
+var version = "1.0.7"
 var versionDate = "2026-12-22"
 const repositoryURL = "https://github.com/leo1394/agenux"
 
@@ -55,19 +52,6 @@ func load(path string)(manifest,error){
         for _,key:=range m.Secrets {if !envName.MatchString(key){return m,errors.New("invalid secret reference")}}
     }else if m.Sandbox!="local"||m.Image!=""||m.Network!=""||len(m.Secrets)>0{return m,errors.New("specify local or docker sandbox")}
     return m,nil
-}
-
-func checkExecutable(path string)error{
-    file,err:=os.Open(path);if err!=nil{return err};defer file.Close()
-    prefix,_,_:=bufio.NewReaderSize(file,256).ReadLine()
-    if strings.HasPrefix(string(prefix),"#!/usr/bin/env node"){if _,err:=exec.LookPath("node");err!=nil{return errors.New("harness requires node on PATH")}}
-    return nil
-}
-
-func runtimeDir(self string)(string,error){
-    dirs:=[]string{os.Getenv("AGENUX_RUNTIME_DIR"),filepath.Dir(self),filepath.Join(filepath.Dir(self),"..","libexec","agenux")}
-    for _,dir:=range dirs {if dir!=""{p,err:=filepath.Abs(filepath.Join(dir,"agenux.mjs"));if err==nil{if st,e:=os.Stat(p);e==nil&&st.Mode().IsRegular(){return p,nil}}}}
-    return "",errors.New("Agenux runtime missing; set AGENUX_RUNTIME_DIR")
 }
 
 func run(args []string)error{
@@ -136,35 +120,9 @@ func run(args []string)error{
         _,e=io.Copy(os.Stdout,conn);return e
     }
     if args[0]=="service"{return errors.New(serviceHelp)}
-    script,err:=runtimeDir(self);if err!=nil{return err}
-    bun,err:=exec.LookPath("bun");if err!=nil{return errors.New("bun is required by the service runtime")}
-    if args[0]=="doctor"{
-        report:=map[string]any{"runtime":script,"bun":bun}
-        for _,name:=range []string{"codex","opencode","claude-agent-acp","docker","ssh"}{path,_:=exec.LookPath(name);report[name]=path}
-        return json.NewEncoder(os.Stdout).Encode(report)
-    }
-    if args[0]=="serve"{
-        var positional []string
-        flags:=[]string{"serve"}
-        for _,a:=range args[1:]{if a=="--mfa"{flags=append(flags,a)}else{positional=append(positional,a)}}
-        if len(positional)>0 {
-            var m manifest
-            switch {
-            case len(positional)==2 && positional[0]=="--manifest":m,err=load(positional[1])
-            case len(positional)==1:
-                m.Type=positional[0];m.Sandbox="local"
-                switch m.Type{case "pi":case "codex":m.Executable="codex";case "opencode":m.Executable=os.Getenv("AGENUX_AGENT_EXECUTABLE");if m.Executable==""{m.Executable="opencode"};m.Args=[]string{"acp"};case "claude-code":m.Executable="claude-agent-acp";default:return errors.New("unknown preset; use --manifest")}
-            default:return errors.New("invalid serve arguments")
-            }
-            if err!=nil{return err}
-            if m.Sandbox=="docker"{if _,err=exec.LookPath("docker");err!=nil{return err}}else if m.Executable!=""{m.Executable,err=exec.LookPath(m.Executable);if err!=nil{return err};if err=checkExecutable(m.Executable);err!=nil{return err}}
-            data,err:=json.Marshal(m);if err!=nil{return err}
-            if err=os.Setenv("AGENUX_LAUNCH_CONFIG",string(data));err!=nil{return err}
-        }
-        args=flags
-    }
-    if err=os.Setenv("AGENUX_CLI_PATH",self);err!=nil{return err}
-    return syscall.Exec(bun,append([]string{bun,script},args...),os.Environ())
+    if args[0]=="doctor"{return localDoctor(args[1:],os.Stdout)}
+    if args[0]=="serve"{return errors.New("legacy serve is unavailable; use agenux instance create for A2X or agenux consumer start for HTTPS")}
+    return fmt.Errorf("unknown command %q; see agenux --help",args[0])
 }
 
 func main(){if err:=run(os.Args[1:]);err!=nil{var native *nativeAgentExit;if errors.As(err,&native){os.Exit(native.code)};fmt.Fprintln(os.Stderr,err);os.Exit(1)}}

@@ -26,7 +26,7 @@ var helpPages=map[string]helpPage{
             {"init","Check the Linux host and prepare private deployment templates.",""},
             {"instance","Provision a system instance.","[command]"},
             {"https","Manage a system HTTPS Consumer.","[command]"},
-            {"doctor","Verify registered services and local transport health.",""},
+            {"doctor","Check the local CLI and optional tools, or verify managed Linux services.",""},
             {},
             {"agent","Open the native agent CLI for an instance.","[-- AGENT_ARGS...]"},
             {"instances","List registered system or user instances.","[--json]\n--json --accessible\n--user [--json]"},
