@@ -149,12 +149,14 @@ func (s *Session) attach(id,catalog string,p OpenParams,resize func(int,int)erro
     if s.controller==""&&mode!="view"&&resize!=nil{if err:=resize(p.Cols,p.Rows);err!=nil{return OpenResult{},nil,err}}
     s.clients[id]=client{catalog,modern};s.order=append(s.order,id)
     events:=[]Event{}
-    if s.controller==""&&mode!="view"{
+    takeControl:=s.controller==""&&mode!="view"
+    if takeControl{
         s.controller=id;s.epoch++
-        events=append(events,s.setSize(p.Cols,p.Rows)...)
         events=append(events,s.broadcast("control")...)
     }
     for _,frame:=range replay.Frames{event:=s.event(id,"output");event.Frame=frame;events=append(events,event)}
+    // A successful resize creates a new frame after the replay cursor.
+    if takeControl{events=append(events,s.setSize(p.Cols,p.Rows)...)}
     return OpenResult{s.summary(id),replay.FirstSeq,replay.LastSeq,replay.OutputGap,false},events,nil
 }
 func (s *Session) validate(id string,p ControlParams,control bool)error{
