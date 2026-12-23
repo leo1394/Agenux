@@ -1,17 +1,11 @@
 class Agenux < Formula
   desc "Manage remote agent sessions and tasks over SSH"
   homepage "https://github.com/leo1394/agenux"
-  url "https://github.com/leo1394/agenux/archive/refs/tags/v1.0.9.tar.gz"
-  sha256 "b07b53b8061a2c09db5b7f05f4b48b60fc664b9c215189aa99690d0bbc6f2f7e"
+  url "https://github.com/leo1394/agenux/archive/5679f96758271e3c47a8d75317e875d6fe0cd654.tar.gz"
+  version "1.0.10"
+  sha256 "9c9dada9421c39b2ed8533c532d0516c772f743f541c325f65a1a5e5082a310c"
   license "Apache-2.0"
   head "https://github.com/leo1394/agenux.git", branch: "master"
-
-  bottle do
-    root_url "https://github.com/leo1394/agenux/releases/download/v1.0.9"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe:   "3a56677f4fc9f452e8b697fd29116a5f7b33380fa8f1b890962e71523627f3ec"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "445f6d8750fa782d350e35eac014affb109ef965b3cb4fdafe3714be1ea482cf"
-    sha256 cellar: :any,                 x86_64_linux:  "dd27ae8ca590fbcb97a8199e31a0b00ef541580c865b2a2f760cce1c7c35c8bf"
-  end
 
   depends_on "go" => :build
 
@@ -26,7 +20,7 @@ class Agenux < Formula
   end
 
   test do
-    expected = build.head? ? "agenux version dev (development build)" : "agenux version 1.0.9 (2026-12-23)"
+    expected = build.head? ? "agenux version dev (development build)" : "agenux version 1.0.10 (2026-12-23)"
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux --version")
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux version")
     assert_match "piEntryPresent", shell_output("#{bin}/agenux doctor")
