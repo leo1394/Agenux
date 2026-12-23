@@ -15,6 +15,7 @@ import (
     "os/exec"
     "os/user"
     "path/filepath"
+    "runtime"
     "strconv"
     "strings"
     "syscall"
@@ -156,6 +157,12 @@ func ValidExecutionProxy(value string)bool{
 // All path ancestors are root-owned and not writable by execution users. This
 // deliberately rejects symlinked runtimes and user-writable Homebrew installs.
 func(p IsolatedProfile) credential()*syscall.Credential{
+    // Darwin setgroups(2) rejects more than NGROUPS_MAX entries. Limit only
+    // the child credential, after checking the full membership for control GIDs.
+    const darwinNGroupsMax=16
+    if runtime.GOOS=="darwin"&&len(p.groups)>darwinNGroupsMax{
+        p.groups=p.groups[:darwinNGroupsMax:darwinNGroupsMax]
+    }
     return &syscall.Credential{Uid:p.UID,Gid:p.GID,Groups:p.groups}
 }
 func(p IsolatedProfile) validateHome()error{return validateExecutionHome(p.Home,p.UID,p.SSHLogin)}

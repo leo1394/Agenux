@@ -8,6 +8,8 @@ import (
     "agenux-cli/internal/identity"
     "encoding/json"
     "os"
+    "runtime"
+    "slices"
     "testing"
 )
 func isolationFixture()isolationDocument{
@@ -75,6 +77,21 @@ func TestLoginProfilesMaySharePrimaryGroupOnlyWithOtherLogins(t *testing.T){
         raw,err:=json.Marshal(doc);if err!=nil{t.Fatal(err)}
         _,err=parseIsolation(raw)
         if (err==nil)!=(modes[0]&&modes[1]){t.Fatal(modes,err)}
+    }
+}
+
+func TestLoginCredentialSupplementaryGroups(t *testing.T){
+    for _,count:=range []int{0,1,15,16,17,64}{
+        p:=isolationFixture().Profiles[0]
+        p.SSHLogin=true
+        for i:=0;i<count;i++{p.groups=append(p.groups,uint32(1000+count-i))}
+        original:=slices.Clone(p.groups)
+        cred:=p.credential()
+        if cred.Uid!=p.UID||cred.Gid!=p.GID||cred.NoSetGroups{t.Fatal("login identity not explicitly set")}
+        want:=original
+        if runtime.GOOS=="darwin"&&count>16{want=original[:16]}
+        if !slices.Equal(cred.Groups,want){t.Fatalf("%s: %d supplementary groups: got %v, want %v",runtime.GOOS,count,cred.Groups,want)}
+        if !slices.Equal(p.groups,original){t.Fatal("login group membership changed")}
     }
 }
 
