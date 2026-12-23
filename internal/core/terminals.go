@@ -43,13 +43,11 @@ func (p *terminalPeer) detach(){
     if p.cancel!=nil{p.cancel();<-p.done;p.cancel=nil}
     if p.job!=nil{p.job.Detach(p.id);p.job=nil}
 }
-func (p *terminalPeer) stream(ctx context.Context,job *execution.Managed,q <-chan terminal.Event,sid string){
+func (p *terminalPeer) stream(ctx context.Context,job *execution.Managed,q *execution.EventStream,sid string){
     if p.calls!=nil{p.calls.bind(job)}
     ctx,p.cancel=context.WithCancel(ctx);p.done=make(chan struct{});p.job=job
-    go func(){defer close(p.done);for{select{
-    case <-ctx.Done():return
-    case e,ok:=<-q:
-        if !ok{return}
+    go func(){defer close(p.done);for{
+        e,ok:=q.Next(ctx);if !ok{return}
         params:=map[string]any{"sessionId":sid,"runId":e.RunID}
         method:=""
         switch e.Kind{
@@ -59,7 +57,7 @@ func (p *terminalPeer) stream(ctx context.Context,job *execution.Managed,q <-cha
         case "exit":method="terminal.exit";params["code"]=e.ExitCode;params["reason"]=e.ExitReason;params["lastSeq"]=e.LastSeq
         }
         if method!=""{if p.notify(method,params)!=nil{return}}
-    }}}()
+    }}()
 }
 var errTerminalParams=execution.ErrParameters
 var errBusy=errors.New("Session busy")

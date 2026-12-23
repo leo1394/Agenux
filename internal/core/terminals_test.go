@@ -43,6 +43,42 @@ func TestTerminalRPCScopeDetachAndStop(t *testing.T){
     response=second.call(t,"session.delete",map[string]any{"sessionId":selected.SessionID});if string(response["result"])!="{}"{t.Fatal(string(response["error"]))}
 }
 
+func TestTerminalRPCReconnectLargeReplay(t *testing.T){
+    s,_:=terminalFixture(t);peer,done:=connect(t,s,context.Background());c:=rpc(peer);now:=time.Now();authenticated(t,c,now)
+    var selected struct{SessionID string}
+    if err:=json.Unmarshal(c.call(t,"session.open",map[string]any{})["result"],&selected);err!=nil{t.Fatal(err)}
+    sid:=selected.SessionID
+    open:=map[string]any{"sessionId":sid,"mode":"control","cols":80,"rows":24}
+    var first struct{AttachmentID,RunID string;Epoch uint64}
+    if err:=json.Unmarshal(c.call(t,"terminal.open",open)["result"],&first);err!=nil{t.Fatal(err)}
+    resize:=map[string]any{"sessionId":sid,"attachmentId":first.AttachmentID,"epoch":first.Epoch,"rows":24}
+    for i:=0;i<320;i++{
+        resize["cols"]=81+i%2
+        if result:=c.call(t,"terminal.resize",resize);result["result"]==nil{t.Fatal(i,string(result["error"]))}
+    }
+    peer.Close();select{case <-done:case <-time.After(5*time.Second):t.Fatal("EOF detach hung")}
+    remote,_:=connect(t,s,context.Background());next:=rpc(remote);authenticated(t,next,now.Add(30*time.Second))
+    if result:=next.call(t,"session.resume",map[string]string{"sessionId":sid});result["result"]==nil{t.Fatal(string(result["error"]))}
+    // Notifications can arrive before the RPC response. Check every frame,
+    // including the new geometry published by the second open.
+    remote.SetDeadline(time.Now().Add(5*time.Second))
+    if err:=json.NewEncoder(remote).Encode(map[string]any{"jsonrpc":"2.0","id":99,"method":"terminal.open","params":open});err!=nil{t.Fatal(err)}
+    opened:=false;seq:=0
+    for !opened||seq<321{
+        msg,err:=next.reader.Read();if err!=nil{t.Fatal(seq,err)}
+        if string(msg["id"])=="99"{
+            var r struct{RunID,Role string;FirstSeq,LastSeq int}
+            if json.Unmarshal(msg["result"],&r)!=nil||r.RunID!=first.RunID||r.Role!="control"||r.FirstSeq!=1||r.LastSeq!=320{t.Fatal(r,string(msg["error"]))}
+            opened=true
+        }else if string(msg["method"])==`"terminal.data"`{
+            var frame struct{RunID string;Seq,Cols int}
+            seq++;cols:=81+(seq-1)%2;if seq==321{cols=80}
+            if json.Unmarshal(msg["params"],&frame)!=nil||frame.RunID!=first.RunID||frame.Seq!=seq||frame.Cols!=cols{t.Fatal(seq,frame)}
+        }
+    }
+    if result:=next.call(t,"session.stop",map[string]string{"sessionId":sid});result["result"]==nil{t.Fatal(string(result["error"]))}
+}
+
 func TestTerminalRPCOccupiedViewAndTakeover(t *testing.T){
     s,_:=terminalFixture(t);aPeer,_:=connect(t,s,context.Background());a:=rpc(aPeer);now:=time.Now();authenticated(t,a,now)
     var opened struct{SessionID string};json.Unmarshal(a.call(t,"session.open",map[string]any{})["result"],&opened)
