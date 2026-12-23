@@ -48,6 +48,8 @@ func(h *router)read(ctx context.Context,r *http.Request,t *target,a *authorizati
 // work for every eligible service, including sessions still draining.
 func intersect(c *core.Capabilities,b core.Capabilities){
     c.AppContext=c.AppContext&&b.AppContext
+    c.AppContextVersion=min(c.AppContextVersion,b.AppContextVersion)
+    if !c.AppContext{c.AppContextVersion=0}
     c.ClientTools=c.ClientTools&&b.ClientTools
     c.Upload=c.Upload&&b.Upload
     c.Read=c.Read&&b.Read
