@@ -26,5 +26,5 @@ func TestOpenCodeExecutionProfilesWireCommonOperations(t *testing.T){
     methods:=map[string]bool{};for _,method:=range s.advertisedMethods(){methods[method]=true};for _,method:=range []string{"task.send","task.cancel","session.history","composer.catalog"}{if !methods[method]{t.Fatal("production wiring absent",method)}}
     sid,err:=s.sessions.Open(owner);if err!=nil{t.Fatal(err)};page,err:=s.nativeHistory(context.Background(),owner,sid,nil);if err!=nil||page.Messages==nil||len(page.Messages)!=0{t.Fatal("empty history should not contact broker or create native",err)}
     cursor:=1;if _,err=s.nativeHistory(context.Background(),owner,sid,&cursor);err!=adapter.ErrHistory{t.Fatal("invalid empty cursor",err)}
-    if _,err=s.extension(context.Background(),owner,"skill.install",nil);err!=errUnsupported{t.Fatal("Pi extension exposed",err)}
+    if _,err=s.extension(context.Background(),owner,"skill.install",nil);err!=adapter.ErrParameters{t.Fatal("invalid install accepted",err)}
 }

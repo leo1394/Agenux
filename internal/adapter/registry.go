@@ -51,7 +51,7 @@ func registry(entries ...Definition)map[string]Definition{
             d.TerminalOnly()!=(d.Text==TextHeadless)||
             d.TerminalOnly()&&(d.CreatesSession()||!d.CLI.HasApplication()||d.Imports||d.External||d.user==nil)||
             d.protocol>ThreadProtocol||d.TerminalOnly()!=(d.protocol==TerminalProtocol)||d.External&&d.Protocol()!=SessionAPI||
-            (d.ClientTools||d.Skills)&&!d.UsesBridge()||d.Protocol()==ThreadProtocol&&(d.ConfigKey==""||d.ConfigDir==""||d.Imports){
+            d.ClientTools&&!d.UsesBridge()||d.Skills&&d.TerminalOnly()||d.Protocol()==ThreadProtocol&&(d.ConfigKey==""||d.ConfigDir==""||d.Imports){
             panic("invalid built-in agent registration")
         }
         // Native delegation is the same adapter contract in another execution realm.
@@ -83,10 +83,10 @@ var builtins=registry(
             args:=pi.SessionArgs(p.PiEntry,p.Bridge,p.DataRoot,principal,sid,id)
             return append(args,InstalledSkillArgs(p)...)
         }},
-    Definition{Type:"opencode",Text:TextOpenCode,protocol:SessionAPI,Imports:true,External:true,
+    Definition{Type:"opencode",Skills:true,Text:TextOpenCode,protocol:SessionAPI,Imports:true,External:true,
         BinaryPackage:opencode.BinaryPackage,
         validID:nativeID.MatchString,arguments:func(_ Profile,_,_,id string)[]string{return opencode.Resume(id)}},
-    Definition{Type:"codex",Text:TextCodex,protocol:ThreadProtocol,ConfigKey:"CODEX_HOME",ConfigDir:".codex",user:codexUserPlan,
+    Definition{Type:"codex",Skills:true,Text:TextCodex,protocol:ThreadProtocol,ConfigKey:"CODEX_HOME",ConfigDir:".codex",user:codexUserPlan,
         BinaryPackage:codex.BinaryPackage,Companion:"codex-code-mode-host",VersionPrefix:"codex-cli ",validID:threadUUID.MatchString,
         arguments:func(_ Profile,_,_,id string)[]string{return codex.Resume(id)}},
 )

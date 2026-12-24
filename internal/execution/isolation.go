@@ -253,6 +253,6 @@ func(p *IsolatedPolicy)ConfigurationRuntime(principal string)(string,[]string,fu
     if os.Geteuid()!=0||!ok||profile.validateHome()!=nil||prepareNativeConfig(profile)!=nil{return "",nil,nil,ErrIsolation}
     n:=profile.Native
     entry,release,err:=p.acquireRuntime(n,"");if err!=nil{return "",nil,nil,err}
-    if adapter.Lookup(n.Type).UsesBridge(){return n.Executable,[]string{entry},release,nil}
+    if adapter.Lookup(n.Type).UsesBridge(){return n.Executable,append([]string{entry},adapter.InstalledSkillArgs(n)...),release,nil}
     return entry,nil,release,nil
 }

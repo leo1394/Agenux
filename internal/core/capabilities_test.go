@@ -26,5 +26,5 @@ func TestOpenCodeCommonCapabilitiesDoNotAdvertisePiTools(t *testing.T){
     s.nativeHistory=func(context.Context,identity.Principal,string,*int)(adapter.HistoryPage,error){return adapter.HistoryPage{},nil}
     s.extension=func(context.Context,identity.Principal,string,map[string]json.RawMessage)(json.RawMessage,error){return nil,nil}
     methods:=map[string]bool{};for _,m:=range s.advertisedMethods(){methods[m]=true};for _,m:=range []string{"task.send","message/send","task.cancel","session.history","composer.catalog"}{if !methods[m]{t.Fatal("missing OpenCode capability",m)}}
-    if methods["skill.search"]||methods["skill.install"]||s.capabilities()["clientTools"]!=false{t.Fatal("Pi-only capabilities leaked")}
+    if !methods["skill.search"]||!methods["skill.install"]||s.capabilities()["clientTools"]!=false{t.Fatal("Pi-only capabilities leaked")}
 }

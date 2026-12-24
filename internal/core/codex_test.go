@@ -25,7 +25,8 @@ func TestCodexCapabilitiesAndDenials(t *testing.T){
     var info struct{Type,InstanceID,InstanceName string;Capabilities struct{NativePty,ClientTools,DelegatedTasks bool};Methods []string}
     if json.Unmarshal(c.call(t,"agent.info",map[string]any{})["result"],&info)!=nil||info.Type!="codex"||info.InstanceID!=s.config.InstanceID||info.InstanceName!=s.config.InstanceName{t.Fatal("instance identity")}
     if !info.Capabilities.NativePty||info.Capabilities.ClientTools||info.Capabilities.DelegatedTasks||!slices.Contains(info.Methods,"terminal.open"){t.Fatal("capabilities")}
-    for _,method:=range []string{"session.history","session.import","session.discover","session.external.attach","message/send","task.send","grant.create","delegated.call","skill.install","composer.catalog"}{
+    for _,method:=range []string{"skill.search","skill.install"}{if !slices.Contains(info.Methods,method){t.Fatal(method)}}
+    for _,method:=range []string{"session.history","session.import","session.discover","session.external.attach","message/send","task.send","grant.create","delegated.call","composer.catalog"}{
         if slices.Contains(info.Methods,method)||errorMessage(t,c.call(t,method,map[string]any{}))!="METHOD_NOT_SUPPORTED"{t.Fatal(method)}
     }
 }

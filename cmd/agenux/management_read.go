@@ -12,6 +12,7 @@ import (
     "regexp"
     "runtime"
     "strings"
+    "text/tabwriter"
     "time"
 )
 
@@ -112,9 +113,13 @@ func instanceInventory(args []string,out io.Writer)error{
     rows,err:=hostManagementReader().rows();if err!=nil{return err}
     if structured{return json.NewEncoder(out).Encode(map[string]any{"instances":rows})}
     if len(rows)==0{_,err=fmt.Fprintln(out,"No registered instances");return err}
-    fmt.Fprintln(out,"NAME\tAGENT\tTRANSPORT\tSTATE\tMFA\tBOOT")
-    for _,row:=range rows{fmt.Fprintf(out,"%s\t%s\t%s\t%s\t%s\t%s\n",row.Name,inspectionString(row.Agent),inspectionString(row.Transport),row.State,inspectionBool(row.MFA),inspectionBool(row.Boot))}
-    return nil
+    return writeInstanceTable(out,rows)
+}
+func writeInstanceTable(out io.Writer,rows []serviceInspection)error{
+    table:=tabwriter.NewWriter(out,0,0,2,' ',0)
+    fmt.Fprintln(table,"NAME\tAGENT\tTRANSPORT\tSTATE\tMFA\tBOOT")
+    for _,row:=range rows{fmt.Fprintf(table,"%s\t%s\t%s\t%s\t%s\t%s\n",row.Name,inspectionString(row.Agent),inspectionString(row.Transport),row.State,inspectionBool(row.MFA),inspectionBool(row.Boot))}
+    return table.Flush()
 }
 func inspectionString(value *string)string{if value==nil{return "unknown"};return strings.NewReplacer("\n"," ","\t"," ").Replace(*value)}
 func inspectionBool(value *bool)string{if value==nil{return "unknown"};if *value{return "on"};return "off"}

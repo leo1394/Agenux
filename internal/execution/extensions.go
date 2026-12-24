@@ -16,18 +16,66 @@ import (
     "os"
     "os/exec"
     "reflect"
+    "strings"
     "syscall"
     "time"
 )
 type ExtensionRequest = adapter.ExtensionRequest
 type extensionWorker struct{Request ExtensionRequest;Profile adapter.Profile;Home string;SSHLogin bool}
 type extensionReply struct{Result json.RawMessage `json:"result,omitempty"`;Error string `json:"error,omitempty"`}
-func validExtension(r *ExtensionRequest)bool{if r==nil{return false};switch r.Method{case "skill.search":return r.Query!=""&&len(r.Query)<=512&&r.Name==""&&r.Source=="";case "skill.install":return r.Query==""&&len(r.Name)>0&&len(r.Name)<=64&&len(r.Source)>0&&len(r.Source)<=140;case "composer.catalog":return r.Query==""&&r.Name==""&&r.Source==""};return false}
+func PluginConfig(n adapter.Profile)string{
+    key:=map[string]string{"pi":"PI_CODING_AGENT_DIR=","codex":"CODEX_HOME="}[n.Type]
+    if key!=""{for _,entry:=range n.Environment{if v,ok:=strings.CutPrefix(entry,key);ok{return v}}}
+    return ""
+}
+
+func skillLocation(home string,n adapter.Profile)(string,string){
+    if n.Type=="opencode"{
+        for _,entry:=range n.Environment{if dir,ok:=strings.CutPrefix(entry,"XDG_CONFIG_HOME=");ok{return dir,"opencode-xdg"}}
+    }
+    return home,n.Type
+}
+
+func(p *IsolatedPolicy)SkillLocation(principal string)(string,string,error){
+    profile,ok:=p.profiles[principal]
+    if !ok||!adapter.Lookup(profile.Native.Type).Skills||profile.validateHome()!=nil{return "","",ErrIsolation}
+    dir,kind:=skillLocation(profile.Home,profile.Native)
+    if profile.SSHLogin&&dir==profile.Home{return "","",ErrIsolation}
+    if (kind=="opencode-xdg"||PluginConfig(profile.Native)!="")&&prepareNativeConfig(profile)!=nil{return "","",ErrIsolation}
+    return dir,kind,nil
+}
+
+func validExtension(r *ExtensionRequest)bool{if r==nil{return false};if strings.HasPrefix(r.Method,"plugins."){return r.ValidPlugin()};if r.Type!=""{return false};switch r.Method{case "skill.search":return r.Query!=""&&len(r.Query)<=512&&r.Name==""&&r.Source=="";case "skill.install":return r.Query==""&&len(r.Name)>0&&len(r.Name)<=64&&len(r.Source)>0&&len(r.Source)<=140;case "composer.catalog":return r.Query==""&&r.Name==""&&r.Source==""};return false}
 // RunExtensionWorker is always entered after dropping the execution identity.
 func RunExtensionWorker(input io.Reader,output io.Writer)error{
     if os.Geteuid()==0{return ErrIsolation};var spec extensionWorker;decoder:=json.NewDecoder(io.LimitReader(input,65537));decoder.DisallowUnknownFields();if decoder.Decode(&spec)!=nil||decoder.Decode(new(any))!=io.EOF||!validExtension(&spec.Request)||!adapter.Lookup(spec.Profile.Type).Skills||validateExecutionHome(spec.Home,uint32(os.Geteuid()),spec.SSHLogin)!=nil{return ErrIsolation}
     ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel();var result any;var err error
-    switch spec.Request.Method{case "skill.search":var rows []extension.Skill;rows,err=extension.Search(ctx,spec.Request.Query,extension.Fetch);result=map[string]any{"skills":rows};case "skill.install":var row extension.Skill;row,err=extension.Install(ctx,spec.Home,spec.Request.Name,spec.Request.Source,extension.Fetch);result=map[string]string{"name":row.Name};case "composer.catalog":result,err=piComposer(ctx,spec.Profile,spec.Home)}
+    switch spec.Request.Method{
+    case "plugins.search":
+        var skills []extension.Skill
+        skills,err=extension.Search(ctx,spec.Request.Query,extension.Fetch)
+        matches:=[]map[string]string{}
+        for _,skill:=range skills{matches=append(matches,map[string]string{"type":"skill","name":skill.Name,"source":skill.Source})}
+        result=map[string]any{"plugins":matches}
+    case "plugins.list","plugins.info","plugins.install","plugins.update","plugins.remove","plugins.enable","plugins.disable":
+        dir,kind:=skillLocation(spec.Home,spec.Profile)
+        if spec.SSHLogin&&dir==spec.Home{return ErrIsolation}
+        req:=extension.Request{Action:strings.TrimPrefix(spec.Request.Method,"plugins."),Name:spec.Request.Name,Source:spec.Request.Source,Type:spec.Request.Type}
+        if req.Action!="list"&&req.Action!="info"{req.Type="skill"}
+        var rows []extension.Plugin
+        rows,err=extension.Plugins(ctx,dir,kind,PluginConfig(spec.Profile),req,extension.Fetch)
+        result=map[string]any{"plugins":rows}
+    case "skill.search":
+        var rows []extension.Skill;rows,err=extension.Search(ctx,spec.Request.Query,extension.Fetch);result=map[string]any{"skills":rows}
+    case "skill.install":
+        dir,kind:=skillLocation(spec.Home,spec.Profile)
+        if spec.SSHLogin&&dir==spec.Home{return ErrIsolation}
+        _,err=extension.Manage(ctx,dir,kind,extension.Request{Action:"install",Name:spec.Request.Name,Source:spec.Request.Source},extension.Fetch)
+        result=map[string]string{"name":spec.Request.Name}
+    case "composer.catalog":
+        if !adapter.Lookup(spec.Profile.Type).UsesBridge(){return ErrIsolation}
+        result,err=piComposer(ctx,spec.Profile,spec.Home)
+    }
     reply:=extensionReply{};if err!=nil{reply.Error="NATIVE_EXTENSION_UNAVAILABLE"}else{reply.Result,err=json.Marshal(result);if err!=nil||len(reply.Result)>524288{return ErrIsolation}};return json.NewEncoder(output).Encode(reply)
 }
 func piComposer(parent context.Context,profile adapter.Profile,home string)(any,error){
@@ -45,8 +93,10 @@ func piComposer(parent context.Context,profile adapter.Profile,home string)(any,
 func(p *IsolatedPolicy)runExtension(ctx context.Context,request BrokerRequest)(extensionReply,error){
     empty:=extensionReply{};profile,ok:=p.profiles[request.Principal]
     if !ok||!adapter.Lookup(profile.Native.Type).Skills||!validExtension(request.Extension)||request.Session!=""||request.Run!=nil||request.Task!=nil||request.Before!=nil||request.External!=nil||request.ProjectID!=""||request.Rows!=0||request.Cols!=0||!reflect.DeepEqual(request.Plan,adapter.Plan{}){return empty,ErrIsolation}
-    if profile.validateHome()!=nil||platform.RootPath(profile.Native.Executable,false)!=nil||platform.RootPath(profile.Native.PiEntry,false)!=nil{return empty,ErrIsolation};worker,err:=os.Executable();if err!=nil||platform.RootPath(worker,false)!=nil{return empty,ErrIsolation}
+    if profile.validateHome()!=nil||platform.RootPath(profile.Native.Executable,false)!=nil||adapter.Lookup(profile.Native.Type).UsesBridge()&&platform.RootPath(profile.Native.PiEntry,false)!=nil{return empty,ErrIsolation};worker,err:=os.Executable();if err!=nil||platform.RootPath(worker,false)!=nil{return empty,ErrIsolation}
+    if request.Extension.Method=="skill.install"||strings.HasPrefix(request.Extension.Method,"plugins.")&&request.Extension.Method!="plugins.search"{if _,_,err=p.SkillLocation(profile.Principal);err!=nil{return empty,err}}
     if request.Extension.Method=="composer.catalog"{
+        if !adapter.Lookup(profile.Native.Type).UsesBridge(){return empty,ErrIsolation}
         entry,release,e:=p.acquireRuntime(profile.Native,"");if e!=nil{return empty,e};defer release()
         profile.Native.PiEntry=entry
     }

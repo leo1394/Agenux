@@ -58,6 +58,8 @@ func run(args []string)error{
     self,err:=os.Executable();if err!=nil{return err}
     args,err=commandArgs(args);if err!=nil{return err}
     if len(args)==0{return nil}
+    if args[0]=="plugins"||args[0]=="skill"{return pluginCommand(self,args[1:],os.Stdout,args[0]=="skill")}
+    if args[0]=="plugin-worker"{return pluginWorker(args[1:])}
     if args[0]=="console"{return runConsole(args[1:])}
     if args[0]=="consumer"{
         if len(args)>=2{

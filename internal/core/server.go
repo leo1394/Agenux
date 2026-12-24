@@ -203,7 +203,7 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
     principal,err:=s.authorize(auth,identity.NativeAccess);if err!=nil{return nil,err}
     switch method{
     case "agent.info":return map[string]any{"instanceId":s.config.InstanceID,"instanceName":s.config.InstanceName,"platform":"a2x","type":s.config.AgentType,"name":"Agenux","version":s.config.BuildVersion,"a2xVersion":1,"a2aVersion":"1.0.0","legacyA2aVersion":"0.3.0","principal":map[string]string{"id":principal.ID,"username":principal.Username},"capabilities":s.capabilities(),"methods":s.advertisedMethods()},nil
-    case "skill.search","skill.install","composer.catalog":if s.extension==nil{return nil,errUnsupported};return s.extension(s.operationContext(auth),principal,method,p)
+    case "skill.search","skill.install","plugins.list","plugins.info","plugins.search","plugins.install","plugins.enable","plugins.disable","plugins.update","plugins.remove","composer.catalog":if s.extension==nil{return nil,errUnsupported};return s.extension(s.operationContext(auth),principal,method,p)
     case "agent.status":return s.activityStatus(principal)
     case "project.list","project.create","project.archive","project.delete":return s.projectCall(s.operationContext(auth),principal,method,p)
     case "session.discover":if s.imports==nil{return nil,errUnsupported};if len(p)!=0{return nil,errTerminalParams};rows,err:=s.imports.Discover(s.operationContext(auth),principal);return map[string]any{"candidates":rows},err
