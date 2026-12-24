@@ -35,7 +35,14 @@ func Fetch(ctx context.Context,address string,target any)error{
     raw,e:=io.ReadAll(io.LimitReader(response.Body,4000001));if e!=nil||len(raw)>4000000||!utf8.Valid(raw)||json.Unmarshal(raw,target)!=nil{return ErrSkill};return nil
 }
 func Search(ctx context.Context,query string,get GetJSON)([]Skill,error){
-    query=strings.TrimSpace(query);if query==""||len(query)>512||len([]rune(query))>128{return nil,ErrSkill};for _,c:=range query{if c<32||c==127{return nil,ErrSkill}}
+    query=strings.TrimSpace(query)
+    if strings.Contains(query,"://"){
+        name,repo,ref,dir:=SkillTree(query);if name==""{return nil,ErrSkill}
+        var item struct{Type,Path string}
+        if get(ctx,"https://api.github.com/repos/"+repo+"/contents/"+dir+"/SKILL.md?ref="+url.QueryEscape(ref),&item)!=nil||item.Type!="file"||item.Path!=dir+"/SKILL.md"{return nil,ErrSkill}
+        return []Skill{{name,query}},nil
+    }
+    if query==""||len(query)>512||len([]rune(query))>128{return nil,ErrSkill};for _,c:=range query{if c<32||c==127{return nil,ErrSkill}}
     var reply struct{Skills []struct{SkillID,Source string}};if get(ctx,"https://skills.sh/api/search?q="+url.QueryEscape(strings.Join(strings.Fields(query),"-"))+"&limit=20",&reply)!=nil{return nil,ErrSkill}
     skills:=[]Skill{};seen:=map[string]bool{};for i,row:=range reply.Skills{if i>=100||len(skills)>=20{break};key:=row.Source+"@"+row.SkillID;if namePattern.MatchString(row.SkillID)&&sourcePattern.MatchString(row.Source)&&!seen[key]{skills=append(skills,Skill{row.SkillID,row.Source});seen[key]=true}};return skills,nil
 }

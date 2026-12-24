@@ -12,14 +12,16 @@ import (
     "golang.org/x/term"
 )
 
-type localAction struct{name,id string;control,exclusive bool}
+type localAction struct{name,id,title string;control,exclusive bool}
 func parseLocalAction(args []string)(localAction,error){
-    usage:=errors.New("usage: agenux session new [--exclusive]|list|attach ID [--control]|stop ID|discover|import CANDIDATE|external list|attach TARGET [--control]")
+    usage:=errors.New("usage: agenux session new [--exclusive]|list|history ID|rename ID TITLE|attach ID [--control]|stop ID|discover|import CANDIDATE|external list|attach TARGET [--control]")
     if len(args)==0{return localAction{},usage};a:=localAction{name:args[0]};rest:=args[1:]
     if a.name=="external"{if len(rest)==0{return a,usage};a.name="external-"+rest[0];rest=rest[1:]}
     switch a.name{
     case "new":if len(rest)==1&&rest[0]=="--exclusive"{a.exclusive=true}else if len(rest)!=0{return a,usage}
     case "list","discover","external-list":if len(rest)!=0{return a,usage}
+    case "history":if len(rest)!=1||rest[0]==""{return a,usage};a.id=rest[0]
+    case "rename":if len(rest)!=2||rest[0]==""||rest[1]==""{return a,usage};a.id=rest[0];a.title=rest[1]
     case "attach","stop","import","external-attach":
         if len(rest)<1||rest[0]==""||len(rest)>2{return a,usage};a.id=rest[0]
         if len(rest)==2{if (a.name!="attach"&&a.name!="external-attach")||rest[1]!="--control"{return a,usage};a.control=true}
@@ -44,7 +46,8 @@ func sessionUsing(args []string,ingress func(string)(*net.UnixConn,error))error{
     var info struct{InstanceName string;Capabilities struct{TerminalMultiplex struct{Version int;ExclusiveSession bool;TakeoverPolicy string}}}
     if e=client.call("agent.info",map[string]any{},&info);e!=nil{return e};if info.InstanceName!=""&&info.InstanceName!=instance{return errors.New("Instance mismatch")}
     method:="";params:=map[string]any{}
-    switch action.name{case "list":method="session.list";case "discover":method="session.discover";case "import":method="session.import";params["candidateId"]=action.id;case "external-list":method="session.external.list";case "stop":method="session.stop";params["sessionId"]=action.id}
+    if action.name=="history"{return printSessionHistory(os.Stdout,action.id,client.call)}
+    switch action.name{case "rename":method="session.rename";params["sessionId"]=action.id;params["name"]=action.title;case "list":method="session.list";case "discover":method="session.discover";case "import":method="session.import";params["candidateId"]=action.id;case "external-list":method="session.external.list";case "stop":method="session.stop";params["sessionId"]=action.id}
     if method!=""{var result json.RawMessage;if e=client.call(method,params,&result);e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(result)}
     if !term.IsTerminal(int(os.Stdin.Fd()))||!term.IsTerminal(int(os.Stdout.Fd())){return errors.New("Interactive terminal required")}
     if info.Capabilities.TerminalMultiplex.Version!=1{return errors.New("Multiplex terminal capability required")}

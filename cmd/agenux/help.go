@@ -56,8 +56,8 @@ var helpPages=map[string]helpPage{
     "agent":{examples:[]string{"agenux --instance codex-main agent","agenux agent -- --help"}},
     "plugins":{
         commands:[]helpEntry{
-            {"search","Search skills.sh or a marketplace.","QUERY [--marketplace OWNER/REPO] [--json]"},
-            {"install","Install a skill, bundle or native configuration.","[-i NAME | --all] OWNER/REPO --skill NAME [--json]\n[-i NAME | --all] DIR [--type TYPE] [--json]\n[-i NAME | --all] https://github.com/OWNER/REPO#PLUGIN\n[-i NAME | --all] --type mcp --name NAME HTTPS_URL\n[-i NAME | --all] --type app APP_ID\n[-i NAME | --all] --type plugin --name NAME PACKAGE@VERSION"},
+            {"search","Search skills.sh, a GitHub skill directory or a marketplace.","QUERY [--marketplace OWNER/REPO] [--json]"},
+            {"install","Install a skill, bundle or native configuration.","[-i NAME | --all] OWNER/REPO --skill NAME [--json]\n[-i NAME | --all] https://github.com/OWNER/REPO/tree/REF/PATH\n[-i NAME | --all] DIR [--type TYPE] [--json]\n[-i NAME | --all] https://github.com/OWNER/REPO#PLUGIN\n[-i NAME | --all] --type mcp --name NAME HTTPS_URL\n[-i NAME | --all] --type app APP_ID\n[-i NAME | --all] --type plugin --name NAME PACKAGE@VERSION"},
             {"list","List managed and native entries.","[-i NAME | --all] [--type TYPE] [--tree] [--json]"},
             {"info","Show components and revision.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
             {"enable","Enable a managed entry.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
@@ -76,6 +76,8 @@ var helpPages=map[string]helpPage{
         commands:[]helpEntry{
             {"new","Start a terminal session.","[--exclusive]"},
             {"list","List sessions for this instance.",""},
+            {"history","Print available conversation history.","ID"},
+            {"rename","Set a session title.","ID TITLE"},
             {"attach","Attach to a session by ID.","ID [--control]"},
             {"stop","Stop a session by ID.","ID"},
             {},

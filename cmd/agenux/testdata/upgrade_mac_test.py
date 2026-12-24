@@ -48,6 +48,54 @@ class Transaction(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             m["inventory"](self.new)
 
+    def test_runner_replay_upgrade(self):
+        for label in self.labels:
+            number = "1.0.9-replay.60907e9f" if label == self.labels[0] else "1.0.9"
+            exe = self.base / "Releases" / number / "bin/agenux"
+            self.programs[label] = exe
+            m["unit"](label).write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=[str(exe)])))
+        target = self.base / "Releases/1.0.11"
+        self.assertEqual(m["inventory"](target), self.programs)
+        with self.assertRaisesRegex(RuntimeError, "downgrade"):
+            m["inventory"](self.base / "Releases/1.0.8")
+        with self.assertRaisesRegex(RuntimeError, "Invalid release version"):
+            m["main"]("check", "1.0.11-replay.60907e9f")
+        with patch.dict(m, health=lambda programs: self.active), patch.object(sys, "platform", "darwin"):
+            with patch.dict(m, idle=lambda programs, active: m["require"](False, "Active A2X connection")):
+                with self.assertRaisesRegex(RuntimeError, "Active A2X connection"):
+                    m["main"]("check", "1.0.11")
+            with patch.dict(m, idle=lambda programs, active: None), self.assertRaises(SystemExit) as result:
+                m["main"]("check", "1.0.11")
+            self.assertEqual(result.exception.code, 3)
+
+    def test_replay_with_stable_ssh_route(self):
+        label = self.labels[0]
+        target = self.base / "Releases/1.0.11"
+        replay = self.base / "Releases/1.0.9-replay.60907e9f/bin/agenux"
+        stable = self.base / "Releases/1.0.9/bin/agenux"
+        programs = {label: replay, self.labels[1]: stable}
+        ssh = m["ssh"]
+        route = f"Subsystem agenux {stable} service-stdio --socket {self.base}/Run/default/public.sock\n"
+        other = f"Subsystem agenux-second {stable} service-stdio --socket {self.base}/Run/second/public.sock\n"
+        ssh.write_text(route + other)
+        edits = {}
+        with patch.dict(m, run=lambda *args: None):
+            m["routes"](programs, target, edits, self.base)
+            self.assertEqual(edits[ssh].decode(), (route + other).replace(str(stable), str(target / "bin/agenux")))
+            for unexpected in ("1.0.8", "1.0.9-replay.12345678"):
+                ssh.write_text(route.replace("1.0.9", unexpected) + other)
+                with self.assertRaisesRegex(RuntimeError, "Unexpected SSH route"):
+                    m["routes"](programs, target, {}, self.base)
+
+    def test_invalid_installed_release(self):
+        label = self.labels[0]
+        for number in ("1.0.9-replay.bad", "1.0.9-custom.60907e9f", "1.0.9-replay.60907e9f.extra"):
+            exe = self.base / "Releases" / number / "bin/agenux"
+            m["unit"](label).write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=[str(exe)])))
+            with self.assertRaisesRegex(RuntimeError, "Invalid installed release.*" + label) as result:
+                m["inventory"](self.new)
+            self.assertIn(number, str(result.exception))
+
     def test_noop(self):
         with patch.dict(m, health=lambda programs: self.active), patch.object(sys, "platform", "darwin"):
             m["main"]("check", "1.0.5")
@@ -70,6 +118,17 @@ class Transaction(unittest.TestCase):
         listing = f"addr stream 0 0 abcd 0 0 0 {path}\naddr stream 0 0 0 abcd 0 0 {path}\n"
         with patch.dict(m, run=lambda *args: listing.encode()), self.assertRaisesRegex(RuntimeError, "socket"):
             m["idle"](self.programs, self.active)
+
+    def test_report_upgrade(self):
+        previous = self.old / "bin/agenux"
+        target = self.new / "bin/agenux"
+        task = dict(name="opencode-report", executable=str(previous), args=["acp-task", "--executable", "/opencode"])
+        policy = dict(profiles=[dict(tasks=[task])])
+        updated = m["migrate_report"](json.dumps(policy).encode(), previous, target)
+        self.assertEqual(json.loads(updated)["profiles"][0]["tasks"][0], dict(task, executable=str(target)))
+        task["name"] = "other"
+        with self.assertRaisesRegex(RuntimeError, "Unexpected fixed task"):
+            m["migrate_report"](json.dumps(policy).encode(), previous, target)
 
     def test_stage(self):
         def file(path, data):

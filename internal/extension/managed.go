@@ -97,7 +97,7 @@ func record(dir,name string)(Record,error){
     var row Record
     if privateDirectory(dir)!=nil{return row,ErrSkill}
     raw,err:=readPrivate(filepath.Join(dir,".agenux-source.json"),4096)
-    if err!=nil||json.Unmarshal(raw,&row)!=nil||row.Name!=name||!namePattern.MatchString(name)||row.Source!="local"&&!sourcePattern.MatchString(row.Source)&&MarketplaceName(row.Source)!=name{return row,ErrSkill}
+    if err!=nil||json.Unmarshal(raw,&row)!=nil||row.Name!=name||!namePattern.MatchString(name)||row.Source!="local"&&!sourcePattern.MatchString(row.Source)&&MarketplaceName(row.Source)!=name&&skillTreeName(row.Source)!=name{return row,ErrSkill}
     if _,err=hex.DecodeString(row.Tree);err!=nil||len(row.Tree)!=40&&len(row.Tree)!=64{return row,ErrSkill}
     children,err:=bundleComponents(dir)
     if err==nil&&len(children)==0{_,err=readPrivate(filepath.Join(dir,"SKILL.md"),2000000)}
@@ -107,7 +107,7 @@ func record(dir,name string)(Record,error){
 func Manage(ctx context.Context,home,agent string,r Request,get GetJSON)([]Record,error){
     rows:=[]Record{}
     if r.Action!="list"&&!namePattern.MatchString(r.Name){return nil,errors.New("invalid skill name")}
-    if r.Action=="install"&&r.Source!="local"&&!sourcePattern.MatchString(r.Source)&&!(r.Type=="plugin"&&MarketplaceName(r.Source)==r.Name){return nil,errors.New("expected GitHub OWNER/REPO")}
+    if r.Action=="install"&&r.Source!="local"&&!sourcePattern.MatchString(r.Source)&&skillTreeName(r.Source)!=r.Name&&!(r.Type=="plugin"&&MarketplaceName(r.Source)==r.Name){return nil,errors.New("expected GitHub OWNER/REPO")}
     if r.Action=="install"&&r.Source=="local"&&len(r.Files)==0{return nil,ErrSkill}
     root,err:=skillRoot(home,agent,r.Action=="install")
     if r.Action=="list"&&os.IsNotExist(err){return rows,nil}
@@ -157,6 +157,8 @@ func Manage(ctx context.Context,home,agent string,r Request,get GetJSON)([]Recor
         err=downloadBundle(ctx,stage,r,get)
     }else if r.Source=="local"{
         err=writeLocal(stage,r)
+    }else if name,repo,ref,dir:=SkillTree(r.Source);name!=""&&name==r.Name{
+        _,err=download(ctx,stage,name,repo,ref,dir,r.Source,get)
     }else{_,err=download(ctx,stage,r.Name,r.Source,"","",r.Source,get)}
     if err!=nil{return nil,err}
     row,err:=record(stage,r.Name);if err!=nil{return nil,err}

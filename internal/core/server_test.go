@@ -89,6 +89,11 @@ func TestCandidateAuthenticatedMetadataAndScope(t *testing.T){
     if _,err=s.sessions.Find(principal,opened.SessionID);err!=nil{t.Fatal("request controlled owner")}
     response=c.call(t,"session.list",map[string]any{})
     var list struct{Sessions []struct{ID string}};if json.Unmarshal(response["result"],&list)!=nil||len(list.Sessions)!=1||list.Sessions[0].ID!=opened.SessionID{t.Fatal("list leaked scope")}
+    var titles struct{Sessions []struct{Title string}}
+    if json.Unmarshal(response["result"],&titles)!=nil||titles.Sessions[0].Title!=s.config.AgentType+" · "+opened.SessionID[:8]{t.Fatal("missing session label")}
+    c.call(t,"session.rename",map[string]string{"sessionId":opened.SessionID,"name":"发布检查"})
+    response=c.call(t,"session.list",map[string]any{})
+    if json.Unmarshal(response["result"],&titles)!=nil||len(titles.Sessions)!=1||titles.Sessions[0].Title!="发布检查"{t.Fatal("missing custom title")}
     if got:=errorMessage(t,c.call(t,"terminal.open",map[string]string{"sessionId":opened.SessionID}));got!="METHOD_NOT_SUPPORTED"{t.Fatal(got)}
     if result:=c.call(t,"session.delete",map[string]string{"sessionId":opened.SessionID});string(result["result"])!="{}"{t.Fatal("delete failed")}
     peer.Close();select{case err:=<-done:if err!=nil{t.Fatal(err)};case <-time.After(3*time.Second):t.Fatal("EOF did not close server connection")}

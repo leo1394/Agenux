@@ -21,3 +21,13 @@ func TestLocalSessionRejectsInvalidInstance(t *testing.T){
 // Historical Python implementation remains only as a regression fixture.
 //go:embed session_client.py
 var localSessionClient string
+
+func TestLocalSessionHistoryAndRename(t *testing.T){
+    a,e:=parseLocalAction([]string{"rename","id","发布 检查"})
+    if e!=nil||a.id!="id"||a.title!="发布 检查"{t.Fatal(a,e)}
+    a,e=parseLocalAction([]string{"history","id"})
+    if e!=nil||a.id!="id"{t.Fatal(a,e)}
+    for _,args:=range [][]string{{"rename","id"},{"history"},{"history","id","--control"}}{
+        if _,e=parseLocalAction(args);e==nil{t.Fatal(args)}
+    }
+}

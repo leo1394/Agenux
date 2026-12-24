@@ -79,11 +79,17 @@ func upgradeHomebrewMac(brew,formula,root string)error{
 
 func syncMacServices(brew,formula,v string)error{
     check:=systemCommand("/usr/bin/python3","-I","-S","-c",macTransaction,"check",v)
-    check.Stdout,check.Stderr=os.Stdout,os.Stderr
+    var diagnostic bytes.Buffer
+    check.Stdout,check.Stderr=os.Stdout,&diagnostic
     err:=check.Run()
     if err==nil{return nil}
     var exit *exec.ExitError
-    if !errors.As(err,&exit)||exit.ExitCode()!=3{return fmt.Errorf("inspect launchd services (requires system Python 3): %w",err)}
+    if !errors.As(err,&exit){return fmt.Errorf("start launchd inspection (requires system Python 3): %w",err)}
+    if exit.ExitCode()!=3{
+        message:=strings.TrimSpace(diagnostic.String())
+        if message!=""{return errors.New(strings.TrimPrefix(message,"Agenux macOS upgrade failed: "))}
+        return fmt.Errorf("inspect launchd services: %w",err)
+    }
     path,e:=brewPath(brew,"--cache","--force-bottle",formula)
     if e!=nil{return e}
     if _,e=os.Stat(path);os.IsNotExist(e){

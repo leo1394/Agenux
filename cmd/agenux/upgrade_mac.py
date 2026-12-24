@@ -69,6 +69,13 @@ def version(text):
     return tuple(map(int, text.split(".")))
 
 
+def installed_version(text, label):
+    # Runner replay builds retain the stable base version in their release directory.
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-replay\.[0-9a-f]{8})?", text)
+    require(match, f"Invalid installed release for {label}: {text!r}")
+    return version(match[1])
+
+
 def authenticate(blob, target):
     url = "https://api.github.com/repos/leo1394/Agenux/releases/tags/v" + target
     raw = run("/usr/bin/curl", "-q", "-fsS", "--proto", "=https", "--connect-timeout", "10",
@@ -128,6 +135,7 @@ def binding(name):
 
 
 def inventory(target):
+    target_version = version(target.name)
     labels = sorted(p.stem for p in units.glob(subsystem + ".*plist") if p.suffix == ".plist")
     if unit(discovery).exists():
         labels.append(discovery)
@@ -140,8 +148,10 @@ def inventory(target):
         require(doc["Label"] == label, "Label mismatch for " + label)
         exe = Path(doc["ProgramArguments"][0])
         root = exe.parent.parent
-        require(root.parent == base / "Releases" and exe == root / "bin/agenux" and
-                version(root.name) <= version(target.name), "Unsupported installation or downgrade: " + label)
+        require(root.parent == base / "Releases" and exe == root / "bin/agenux",
+                "Unsupported installation: " + label)
+        require(installed_version(root.name, label) <= target_version,
+                f"Refusing downgrade for {label}: {root.name} to {target.name}")
         trusted(exe)
         programs[label] = exe
     return programs
@@ -224,6 +234,22 @@ def service(label, on):
     raise RuntimeError("launchd transition failed: " + label)
 
 
+def migrate_report(policy, previous, binary):
+    if os.fsencode(previous) not in policy:
+        return policy
+    doc = json.loads(policy)
+    for profile in doc.get("profiles", []):
+        for task in profile.get("tasks", []):
+            if task.get("executable") == str(previous):
+                require(task.get("name") == "opencode-report" and
+                        task.get("args", [])[:2] == ["acp-task", "--executable"],
+                        "Unexpected fixed task using the previous Agenux executable")
+                task["executable"] = str(binary)
+    updated = json.dumps(doc).encode()
+    require(os.fsencode(previous) not in updated, "Unmigrated Agenux executable in policy")
+    return updated
+
+
 def stage(label, previous, target, edits, probes):
     name = instance(label)
     record = json.loads(read(binding(name)))
@@ -258,7 +284,7 @@ def stage(label, previous, target, edits, probes):
         repin(old / item, target / item)
         cfg[key] = str(target / item)
     policy = Path(cfg["Policy"])
-    pol = read(policy)
+    pol = migrate_report(read(policy), previous, target / "bin/agenux")
     bridge = "libexec/agenux/bridge.ts"
     if str(old / bridge) in pins:
         require(os.fsencode(old / bridge) in pol, "Missing pinned bridge")
@@ -302,6 +328,11 @@ def routes(programs, target, edits, backup):
             key = "agenux" if name == "default" else "agenux-" + name
             args = "service-stdio --socket " + str(base / "Run" / name / "public.sock")
         options = [str(previous)]
+        release = previous.parent.parent
+        if "-replay." in release.name:
+            stable = release.with_name(release.name.split("-replay.")[0]) / "bin/agenux"
+            if stable in programs.values():
+                options.append(str(stable))
         if label == discovery:
             options.append("/usr/local/libexec/agenux-discovery")
         lines = data.splitlines(keepends=True)
