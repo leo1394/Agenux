@@ -22,6 +22,11 @@ func TestMarketplaceSkillLinks(t *testing.T){
     ctx:=context.Background()
     links,err:=SearchMarketplace(ctx,"org/repo","collection",get)
     if err!=nil || len(links)!=1{t.Fatal(links,err)}
+    managed:=pluginHome(t)
+    for _,action:=range []string{"install","update"}{
+        rows,e:=Plugins(ctx,managed,"pi","",Request{Action:action,Name:"bundle",Type:"plugin",Source:links[0]},get)
+        if e!=nil||len(rows)!=1||len(rows[0].Components)!=1||rows[0].Components[0].Name!="example"{t.Fatal(rows,e)}
+    }
     for _,source:=range []string{links[0],"https://github.com/org/repo/tree/main/skills/example","https://github.com/org/repo#example"}{
         home:=t.TempDir();if err=os.Chmod(home,0700);err!=nil{t.Fatal(err)}
         paths,err:=InstallLink(ctx,home,source,source==links[0],get)

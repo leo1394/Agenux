@@ -70,3 +70,17 @@ func TestManagementQueryFailureIsNotStopped(t *testing.T){
         if active||(err==nil)!=row.known{t.Fatal(row,active,err)}
     }
 }
+
+func TestInstanceTableAlignsMixedNameLengths(t *testing.T){
+    pi,opencode,transport,on:="pi","opencode","subsystem",true
+    rows:=[]serviceInspection{
+        {Name:"default",Agent:&pi,Transport:&transport,State:"running",MFA:&on,Boot:&on},
+        {Name:"opencode-main",Agent:&opencode,Transport:&transport,State:"running",MFA:&on,Boot:&on},
+    }
+    var out bytes.Buffer
+    if err:=writeInstanceTable(&out,rows);err!=nil{t.Fatal(err)}
+    want:="NAME           AGENT     TRANSPORT  STATE    MFA  BOOT\n"+
+          "default        pi        subsystem  running  on   on\n"+
+          "opencode-main  opencode  subsystem  running  on   on\n"
+    if out.String()!=want{t.Fatalf("unexpected table:\n%s",out.String())}
+}

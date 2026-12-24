@@ -57,10 +57,22 @@ func InstallLink(ctx context.Context,home,link string,plugin bool,get GetJSON)([
         return []string{path.Join(home,"installed-skills",name)},err
     }
     if m[5]==""||m[3]!=""{return nil,fmt.Errorf("select a marketplace plugin with #name")}
+    dirs,err:=marketplaceDirectories(ctx,repo,m[5],get);if err!=nil{return nil,err}
+    var installed []string
+    for _,directory:=range dirs{
+        name:=path.Base(directory)
+        _,err:=installSkill(ctx,home,name,repo,"",directory,link+"/"+url.PathEscape(directory),get)
+        if err!=nil{return nil,err}
+        installed=append(installed,path.Join(home,"installed-skills",name))
+    }
+    return installed,nil
+}
+
+func marketplaceDirectories(ctx context.Context,repo,plugin string,get GetJSON)([]string,error){
     catalog,err:=marketplace(ctx,repo,get)
     if err!=nil{return nil,err}
     for _,p:=range catalog{
-        if p.Name!=m[5]{continue}
+        if p.Name!=plugin{continue}
         var root string
         if json.Unmarshal(p.Source,&root)!=nil||!strings.HasPrefix(root,"./"){return nil,fmt.Errorf("plugin %s requires a repository-relative source",p.Name)}
         root=path.Clean(root)
@@ -75,13 +87,11 @@ func InstallLink(ctx context.Context,home,link string,plugin bool,get GetJSON)([
         for _,d:=range dirs{
             directory:=path.Join(root,d)
             if strings.HasPrefix(directory,"..")||strings.ContainsAny(directory,"?#%")||path.IsAbs(d){return nil,ErrSkill}
-            name:=path.Base(directory)
-            _,err:=installSkill(ctx,home,name,repo,"",directory,link+"/"+url.PathEscape(directory),get)
-            if err!=nil{return nil,err}
-            installed=append(installed,path.Join(home,"installed-skills",name))
+            if !namePattern.MatchString(path.Base(directory))||len(installed)>=64{return nil,ErrSkill}
+            installed=append(installed,directory)
         }
         if len(installed)==0{return nil,fmt.Errorf("plugin %s has no installable skills",p.Name)}
         return installed,nil
     }
-    return nil,fmt.Errorf("plugin %s missing from %s",m[5],repo)
+    return nil,fmt.Errorf("plugin %s missing from %s",plugin,repo)
 }

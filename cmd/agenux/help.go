@@ -29,6 +29,7 @@ var helpPages=map[string]helpPage{
             {"doctor","Check the local CLI and optional tools, or verify managed Linux services.",""},
             {},
             {"agent","Open the native agent CLI for an instance.","[-- AGENT_ARGS...]"},
+            {"plugins","Manage Skill, MCP, App and Plugin entries.","[command]"},
             {"instances","List registered system or user instances.","[--json]\n--json --accessible\n--user [--json]"},
             {"session","Create, attach to and manage terminal sessions.","[command]"},
             {},
@@ -53,6 +54,20 @@ var helpPages=map[string]helpPage{
     "https":{commands:[]helpEntry{{"enable","Start an isolated HTTPS Consumer using a registered runtime.","--instance NAME [--gateway FILE] [--auth-file FILE] [--model ID] [--tags TAGS] [--replicas N] [--max-concurrent N] [--socket-group GROUP]"}}},
     "https enable":{examples:[]string{"sudo agenux https enable --instance codex-main --auth-file /etc/agenux/auth.json"},note:"Supply the Console gateway in /etc/agenux/gateway.json. Use root-owned 0600 files.\nPi requires --model. Codex defaults to /etc/agenux/auth.json."},
     "agent":{examples:[]string{"agenux --instance codex-main agent","agenux agent -- --help"}},
+    "plugins":{
+        commands:[]helpEntry{
+            {"search","Search skills.sh or a marketplace.","QUERY [--marketplace OWNER/REPO] [--json]"},
+            {"install","Install a skill, bundle or native configuration.","[-i NAME | --all] OWNER/REPO --skill NAME [--json]\n[-i NAME | --all] DIR [--type TYPE] [--json]\n[-i NAME | --all] https://github.com/OWNER/REPO#PLUGIN\n[-i NAME | --all] --type mcp --name NAME HTTPS_URL\n[-i NAME | --all] --type app APP_ID\n[-i NAME | --all] --type plugin --name NAME PACKAGE@VERSION"},
+            {"list","List managed and native entries.","[-i NAME | --all] [--type TYPE] [--tree] [--json]"},
+            {"info","Show components and revision.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
+            {"enable","Enable a managed entry.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
+            {"disable","Disable a managed entry.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
+            {"update","Update a GitHub skill or marketplace bundle.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
+            {"remove","Remove a managed entry.","[-i NAME | --all] NAME [--type TYPE] [--json]"},
+        },
+        examples:[]string{"sudo agenux plugins install -i default owner/repo --skill example","sudo agenux plugins list --all"},
+        note:"Types: skill, mcp, app, plugin. Use sudo for system instances.\nOpen a new session after changes.",
+    },
     "instances":{
         examples:[]string{"sudo agenux instances","agenux instances --json --accessible","agenux instances --user"},
         note:"Use --user for private Linux instances or --json --accessible for discovery.",
@@ -157,6 +172,7 @@ func helpColor(out *os.File)bool{
 }
 
 func renderHelp(path []string,color bool)(string,error){
+    if len(path)>0&&path[0]=="skill"{path=append([]string{"plugins"},path[1:]...)}
     topic:=helpEntry{"agenux","Agenux manages AI agent instances, OpenSSH/A2X sessions and HTTPS services.","[--instance NAME] [command] [subcommand] [flags]"}
     key:=""
     for _,name:=range path{

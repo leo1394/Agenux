@@ -204,6 +204,36 @@ Personal SSH sessions and [native delegated sessions](AGENT-ADAPTERS.md#native-d
 
 The `principal-v1` declaration signals per-user API isolation. Clients check `capabilities` and `methods` independently for native terminals, local tools and delegated tasks. System Codex sessions resume by their bound native thread ID. [Private Linux user instances](USER-INSTANCES.md) have a separate registration. To add an agent, follow the [adapter contract and acceptance checklist](AGENT-ADAPTERS.md).
 
+### Managed plugins
+
+Use `agenux plugins` for registered system instances. `agenux skill` remains a skill-only alias. Existing managed skills require no migration. Select an instance with `-i NAME` (default `default`) or use `--all`. Batch installation skips incompatible agents. Replace sample names, endpoints and IDs with trusted values.
+
+```sh
+agenux plugins search "grill me"
+sudo agenux plugins list --all --tree
+sudo agenux plugins list --all --type mcp --json
+sudo agenux plugins install -i default mattpocock/skills --skill grill-me
+sudo agenux plugins install -i opencode-main --type mcp --name docs https://example.org/mcp
+sudo agenux plugins install -i codex-main --type app connector_example
+sudo agenux plugins install -i default ./my-plugin
+sudo agenux plugins info -i default grill-me
+sudo agenux plugins disable -i default grill-me
+sudo agenux plugins enable -i default grill-me
+sudo agenux plugins update -i default grill-me
+sudo agenux plugins remove -i default grill-me
+```
+
+| Type | Management |
+| --- | --- |
+| Skill | Pi, OpenCode and Codex CLI. Install a GitHub skill or a local folder containing `SKILL.md` with YAML name and description. |
+| MCP | OpenCode and Codex CLI support managed HTTPS endpoints. Existing stdio entries appear as native MCP servers. |
+| App | Codex CLI app ID in `apps`. Enabling an app sets local policy. Account access and authorization are separate. |
+| Plugin | All three agents support skill bundles with a root `plugin.json` containing `{"name":"tools","skills":"./skills/"}` and `skills/<name>/SKILL.md`. Pi and OpenCode also accept `--type plugin --name tools package@1.2.3` to register a pinned npm package. |
+
+Use `search QUERY --marketplace OWNER/REPO` to find marketplace bundles. Install the returned GitHub URL including `#NAME` to import the declared skills only. `update` refreshes GitHub content. Reinstall local directories or pinned packages to update them. Review all scripts before installing. New sessions load the updated configuration. Status reflects configuration, not runtime connectivity.
+
+Only entries marked `managed` can be changed. Use `--type` for ambiguous names. OpenCode JSONC is read-only. A shared SSH login home requires an isolated OpenCode XDG configuration. Changes apply to the invoking administrator's execution profile or the sole runtime-only profile. All commands accept `--json`. Authenticated A2X clients can use `plugins.list`, `plugins.info`, and the skill operations `plugins.search/install/update/enable/disable/remove`. Native configuration changes require the local CLI. Existing `skill.search` and `skill.install` remain available.
+
 ### Application access and OAuth
 
 Apps use one HTTPS service URL and create sessions with `{}`. The gateway routes requests by path. The server selects the agent.

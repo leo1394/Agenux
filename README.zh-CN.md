@@ -204,6 +204,36 @@ Agenux 在 Agent 所在的主机上实现 [Agent-to-Execution（A2X）协议](ht
 
 `principal-v1` 表示 API 按用户身份隔离。客户端根据握手中的 `capabilities` 和 `methods` 分别判断原生终端、本地工具和委派任务是否可用。系统级 Codex 按绑定的原生线程 ID 恢复会话。[Linux 用户级实例](USER-INSTANCES.md) 单独注册。新增 Agent 请参阅[适配器职责边界和验收清单](AGENT-ADAPTERS.md)。
 
+### 托管 Plugins
+
+使用 `agenux plugins` 管理系统实例。旧命令 `agenux skill` 仍可管理 Skill，原有安装记录无需迁移。用 `-i NAME` 选择实例，默认目标为 `default`。使用 `--all` 批量安装会跳过不支持该类型的 Agent。请替换示例中的实例名、服务地址和应用 ID。
+
+```sh
+agenux plugins search "grill me"
+sudo agenux plugins list --all --tree
+sudo agenux plugins list --all --type mcp --json
+sudo agenux plugins install -i default mattpocock/skills --skill grill-me
+sudo agenux plugins install -i opencode-main --type mcp --name docs https://example.org/mcp
+sudo agenux plugins install -i codex-main --type app connector_example
+sudo agenux plugins install -i default ./my-plugin
+sudo agenux plugins info -i default grill-me
+sudo agenux plugins disable -i default grill-me
+sudo agenux plugins enable -i default grill-me
+sudo agenux plugins update -i default grill-me
+sudo agenux plugins remove -i default grill-me
+```
+
+| 类型 | 支持范围 |
+| --- | --- |
+| Skill | Pi、OpenCode、Codex CLI 均支持 GitHub 和本地目录。本地 `SKILL.md` 的 YAML 头部需包含 name 和 description。 |
+| MCP | OpenCode 和 Codex CLI 支持托管 HTTPS 服务。已有的 stdio 服务也会列为原生 MCP。 |
+| App | 按 Codex CLI 应用 ID 管理 `apps` 中的启用策略。账户授权需另行完成。 |
+| Plugin | 三种 Agent 都支持 Skill 组合包。根目录 `plugin.json` 可写为 `{"name":"tools","skills":"./skills/"}`，组件放在 `skills/<name>/SKILL.md`。Pi 和 OpenCode 还可用 `--type plugin --name tools package@1.2.3` 注册固定版本的 npm 包。 |
+
+使用 `search QUERY --marketplace OWNER/REPO` 搜索组合包。安装返回的带 `#NAME` 的 GitHub 链接时，仅导入其中的 Skill。用 `update` 更新 GitHub 内容。本地目录与 npm 包通过重新安装更新。安装前请审查脚本，变更后新建会话。状态反映配置，无法证明服务已连接。
+
+只有 `managed` 条目可修改。遇到同名项用 `--type` 区分。OpenCode JSONC 只读。共用 SSH 登录主目录时只支持具备独立 XDG 配置的 OpenCode。操作作用于当前管理员绑定的执行身份或仅运行时实例的唯一执行身份。所有命令支持 `--json`。通过认证的 A2X 客户端可用 `plugins.list`、`plugins.info`，并通过 `plugins.search/install/update/enable/disable/remove` 管理 Skill。原生配置变更需在本机执行。保留 `skill.search` 和 `skill.install`。
+
 ### 应用接入与 OAuth
 
 应用只配置一个 HTTPS 服务地址。网关按路径转发请求，应用用 `{}` 创建会话，无需选择 Agent。
