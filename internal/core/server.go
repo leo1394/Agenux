@@ -220,7 +220,13 @@ func (s *Server) dispatch(auth *identity.Connection,method string,p map[string]j
             if s.terminals!=nil{s.terminals.mu.Lock();if job:=s.terminals.jobs[principal.ID+":"+row.ID];job!=nil{snapshot:=job.Snapshot();count=snapshot.Attachments;available=snapshot.Controller=="";if !snapshot.Finished{state="running"}};exclusive=s.terminals.exclusive[principal.ID+":"+row.ID]!="";s.terminals.mu.Unlock()}
             project:="";if row.ProjectID!=""{v,e:=s.sessions.ProjectByID(principal,row.ProjectID);if e!=nil{return nil,e};project=v.Name}
             origin:="managed";if s.imports!=nil{found,e:=s.imports.Recorded(principal,row.ID);if e!=nil{return nil,e};if found{origin="external-history"}};if s.external!=nil{_,found,e:=s.external.Recorded(principal,row.ID);if e!=nil{return nil,e};if found{origin="external-service"}}
-            result=append(result,map[string]any{"project":project,"id":row.ID,"name":row.Name,"archived":row.Archived,"terminalAttached":count>0,"attachmentCount":count,"exclusive":exclusive,"controlAvailable":available&&!exclusive,"processState":state,"origin":origin})
+            title:=row.Name
+            if title==""||title==row.ID{
+                label:=project;if label==""{label=s.config.AgentType}
+                id:=row.ID;if len(id)>8{id=id[:8]}
+                title=label+" · "+id
+            }
+            result=append(result,map[string]any{"project":project,"id":row.ID,"name":row.Name,"title":title,"archived":row.Archived,"terminalAttached":count>0,"attachmentCount":count,"exclusive":exclusive,"controlAvailable":available&&!exclusive,"processState":state,"origin":origin})
         }
         return map[string]any{"sessions":result},nil
     case "session.open":

@@ -133,6 +133,8 @@ By default, Agenux installs only the latest release of `pi-agent`. To customize 
 agenux instances --json --accessible
 agenux --instance NAME session new
 agenux --instance NAME session list
+agenux --instance NAME session history ID | less
+agenux --instance NAME session rename ID "Release review"
 agenux --instance NAME session attach ID
 ```
 
@@ -213,6 +215,7 @@ agenux plugins search "grill me"
 sudo agenux plugins list --all --tree
 sudo agenux plugins list --all --type mcp --json
 sudo agenux plugins install -i default mattpocock/skills --skill grill-me
+sudo agenux plugins install --all https://github.com/OWNER/REPO/tree/REF/PATH
 sudo agenux plugins install -i opencode-main --type mcp --name docs https://example.org/mcp
 sudo agenux plugins install -i codex-main --type app connector_example
 sudo agenux plugins install -i default ./my-plugin

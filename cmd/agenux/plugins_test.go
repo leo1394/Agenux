@@ -49,3 +49,12 @@ func TestPluginTable(t *testing.T){
     lines:=strings.Split(out.String(),"\n")
     for _,line:=range lines[1:]{if strings.Contains(line,"managed")&&strings.Index(line,"managed")!=strings.Index(lines[0],"ORIGIN"){t.Fatal(out.String())}}
 }
+
+func TestPluginGitHubDirectory(t *testing.T){
+    link:="https://github.com/leo1394/homebrew-janus/tree/v0.6.5/pkg/cli/skills/janus-confidential"
+    o,e:=parsePlugin([]string{"install","--all",link},"")
+    if e!=nil||o.local!=""||o.request.Type!="skill"||o.request.Name!="janus-confidential"||o.request.Source!=link{t.Fatal(o,e)}
+    for _,bad:=range []string{link+"/../x",link+"?q=x","https://example.com/skill"}{
+        if _,e=parsePlugin([]string{"install",bad},"");e==nil{t.Fatal(bad)}
+    }
+}

@@ -77,11 +77,16 @@ func parsePlugin(args []string,instance string)(pluginOptions,error){
         case named!="":
             if o.request.Type!="mcp"&&o.request.Type!="plugin"{return o,pluginUsage}
             o.request.Name=named;o.request.Source=values[0]
+        case strings.HasPrefix(values[0],"https://github.com/")&&strings.Contains(values[0],"/tree/"):
+            name,_,_,_:=extension.SkillTree(values[0])
+            if name==""||o.request.Type!=""&&o.request.Type!="skill"{return o,pluginUsage}
+            o.request.Type="skill";o.request.Name=name;o.request.Source=values[0]
         case extension.MarketplaceName(values[0])!="":
             if o.request.Type!=""&&o.request.Type!="plugin"{return o,pluginUsage}
             o.request.Type="plugin";o.request.Name=extension.MarketplaceName(values[0]);o.request.Source=values[0]
         case o.request.Type=="app"&&!strings.Contains(values[0],"/"):
             o.request.Name=values[0];o.request.Source=values[0]
+        case strings.Contains(values[0],"://"):return o,pluginUsage
         default:o.local=values[0]
         }
     case "remove","update","enable","disable","info":
@@ -126,12 +131,12 @@ func pluginProfile(c candidateDeployment,uid uint32)(pluginTarget,error){
         for _,a:=range c.Allowed{if a.UID==uid{for _,p:=range c.Principals{if p.UID==uid&&p.Username==a.Name{principal=p.ID}}}}
     }
     if principal==""{return empty,errors.New("no execution profile for invoking administrator")}
-    policy,err:=execution.LoadIsolatedPolicy(c.Policy);if err!=nil{return empty,err}
+    policy,err:=execution.LoadIsolatedPolicy(c.Policy);if err!=nil{return empty,fmt.Errorf("load execution policy: %w",err)}
     _,_,_,profiles,err:=policy.DeploymentProfiles();if err!=nil{return empty,err}
     if err=verifyProductionPins(c,profiles);err!=nil{return empty,err}
     for _,p:=range profiles{
         if p.Principal==principal&&p.Native.Type==c.Core.AgentType&&adapter.Lookup(p.Native.Type).Skills{
-            dir,kind,e:=policy.SkillLocation(principal);if e!=nil{return empty,e}
+            dir,kind,e:=policy.AdminPluginLocation(principal,uid);if e!=nil{return empty,fmt.Errorf("validate plugin storage: %w",e)}
             return pluginTarget{dir,kind,execution.PluginConfig(p.Native),p.UID,p.GID},nil
         }
     }
@@ -183,6 +188,7 @@ func pluginCommand(self string,args []string,out io.Writer,legacy bool)error{
     if o.local!=""{
         gid,e:=strconv.ParseUint(os.Getenv("SUDO_GID"),10,32);if e!=nil{return e}
         dir,e:=filepath.Abs(o.local);if e!=nil{return e}
+        if st,e:=os.Stat(dir);e!=nil||!st.IsDir(){return errors.New("expected a local plugin directory")}
         var local extension.Request
         if e=runPluginWorker(self,"pack",dir,"",uint32(uid),uint32(gid),extension.Request{},&local);e!=nil{return e}
         if local.Action!="install"||o.request.Type!=""&&local.Type!=o.request.Type{return errors.New("plugin type does not match the local manifest")}
@@ -208,7 +214,7 @@ func pluginCommand(self string,args []string,out io.Writer,legacy bool)error{
             if c.Scope!="production"||c.Core.InstanceName!=name{return execution.ErrIsolation}
             p,e:=pluginProfile(c,uint32(uid));if e!=nil{return e}
             var records []extension.Plugin
-            if e=runPluginWorker(self,p.kind,p.dir,p.config,p.uid,p.gid,o.request,&records);e!=nil{return e}
+            if e=runPluginWorker(c.Binary,p.kind,p.dir,p.config,p.uid,p.gid,o.request,&records);e!=nil{return e}
             for _,row:=range records{
                 if legacy&&row.Origin=="native"{continue}
                 if legacy&&row.Status=="enabled"{row.Status="installed"}

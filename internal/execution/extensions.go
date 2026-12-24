@@ -37,10 +37,25 @@ func skillLocation(home string,n adapter.Profile)(string,string){
 }
 
 func(p *IsolatedPolicy)SkillLocation(principal string)(string,string,error){
+    return p.pluginLocation(principal,0)
+}
+
+// Only a local administrator managing their own login may target that home.
+// Remote extensions always use SkillLocation and retain the stricter policy.
+func(p *IsolatedPolicy)AdminPluginLocation(principal string,uid uint32)(string,string,error){
+    if os.Geteuid()!=0||uid==0{return "","",ErrIsolation}
+    return p.pluginLocation(principal,uid)
+}
+
+func loginPluginAllowed(profile IsolatedProfile,dir string,uid uint32)bool{
+    return !profile.SSHLogin||dir!=profile.Home||uid!=0&&profile.UID==uid
+}
+
+func(p *IsolatedPolicy)pluginLocation(principal string,uid uint32)(string,string,error){
     profile,ok:=p.profiles[principal]
     if !ok||!adapter.Lookup(profile.Native.Type).Skills||profile.validateHome()!=nil{return "","",ErrIsolation}
     dir,kind:=skillLocation(profile.Home,profile.Native)
-    if profile.SSHLogin&&dir==profile.Home{return "","",ErrIsolation}
+    if !loginPluginAllowed(profile,dir,uid){return "","",ErrIsolation}
     if (kind=="opencode-xdg"||PluginConfig(profile.Native)!="")&&prepareNativeConfig(profile)!=nil{return "","",ErrIsolation}
     return dir,kind,nil
 }

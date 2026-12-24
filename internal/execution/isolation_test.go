@@ -107,3 +107,9 @@ func TestFixedExecutorDoesNotInheritLoginIdentity(t *testing.T){
     if len(executor.Native.Environment)!=2||executor.Native.Environment[0]!="HOME=/srv/worker"{t.Fatal("task inherited owner environment")}
     if p.credential().Uid==801||len(p.groups)!=2||p.Native.Environment[0]!="HOME=/Users/owner"{t.Fatal("owner profile mutated")}
 }
+
+func TestLoginPluginScope(t *testing.T){
+    p:=IsolatedProfile{SSHLogin:true,UID:501,Home:"/Users/owner"}
+    if loginPluginAllowed(p,p.Home,0)||loginPluginAllowed(p,p.Home,502){t.Fatal("foreign or remote login home")}
+    if !loginPluginAllowed(p,p.Home,501)||!loginPluginAllowed(p,"/private/isolated",0){t.Fatal("authorized storage rejected")}
+}

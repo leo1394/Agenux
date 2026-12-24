@@ -13,6 +13,19 @@ import (
 
 var githubLink=regexp.MustCompile(`^https://github\.com/([^/#]+)/([^/#]+)(?:/tree/([^/#]+)/([^#]+))?/?(?:#([a-z0-9-]+))?$`)
 
+var treePart=regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
+
+func SkillTree(link string)(name,repo,ref,dir string){
+    m:=githubLink.FindStringSubmatch(link)
+    if m==nil||len(link)>512||m[5]!=""||!treePart.MatchString(m[3])||!sourcePattern.MatchString(m[1]+"/"+m[2]){return}
+    d:=strings.TrimSuffix(m[4],"/")
+    for _,part:=range strings.Split(d,"/"){if !treePart.MatchString(part){return}}
+    if !namePattern.MatchString(path.Base(d)){return}
+    return path.Base(d),m[1]+"/"+m[2],m[3],d
+}
+
+func skillTreeName(link string)string{name,_,_,_:=SkillTree(link);return name}
+
 type catalogPlugin struct {
     Name string
     Description string
