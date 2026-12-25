@@ -9,6 +9,7 @@ import (
     "io"
 
     "sync"
+    "sync/atomic"
 )
 
 // Managed serializes state transitions and event delivery around a trusted PTY.
@@ -38,6 +39,7 @@ func Manage(p ProcessPTY,catalog string)(*Managed,error){
     if p==nil{return nil,ErrPlan}
     cols,rows,err:=p.Size();if err!=nil{return nil,err}
     state,err:=terminal.New(catalog,cols,rows,0);if err!=nil{return nil,err}
+    state.EnableViewport()
     m:=&Managed{state:state,pty:p,peers:map[string]*EventStream{},done:make(chan struct{})}
     go m.readOutput()
     return m,nil
@@ -45,6 +47,7 @@ func Manage(p ProcessPTY,catalog string)(*Managed,error){
 // EventStream has one reader. Attach snapshots the bounded history under mu;
 // only events produced after that snapshot compete for live queue capacity.
 type EventStream struct{
+    latest atomic.Uint64
     initial []terminal.Event
     live chan terminal.Event
     detached chan struct{}
@@ -56,7 +59,7 @@ func (q *EventStream) Next(ctx context.Context)(terminal.Event,bool){
         if len(q.initial)==0{q.initial=nil}
         return event,true
     }
-    select{case <-ctx.Done():return terminal.Event{},false;case <-q.detached:return terminal.Event{},false;case event,ok:=<-q.live:return event,ok}
+    select{case <-ctx.Done():return terminal.Event{},false;case <-q.detached:return terminal.Event{},false;case event,ok:=<-q.live:if event.Kind=="changed"{event.LastSeq=q.latest.Swap(0)};return event,ok}
 }
 // deliver runs only under mu. Queue overflow closes the slow attachment and
 // releases its authority; other peers and the execution continue. The output
@@ -65,6 +68,8 @@ func (m *Managed) deliver(events []terminal.Event){
     for len(events)>0{
         event:=events[0];events=events[1:]
         queue:=m.peers[event.AttachmentID];if queue==nil{continue}
+        // One pending invalidation covers any number of newer frames.
+        if event.Kind=="changed"&&queue.latest.Swap(event.LastSeq)!=0{continue}
         select{case queue.live<-event:default:
             close(queue.detached);delete(m.peers,event.AttachmentID)
             events=append(events,m.state.Detach(event.AttachmentID)...)
@@ -76,7 +81,7 @@ func (m *Managed) readOutput(){
     data:=make([]byte,4096)
     for{
         n,err:=m.pty.Read(data)
-        if n>0{m.mu.Lock();events,outErr:=m.state.Output(data[:n]);m.deliver(events);m.mu.Unlock();if outErr!=nil{m.pty.Stop();break}}
+        if n>0{m.mu.Lock();events,outErr:=m.state.Output(data[:n]);m.state.FlushReplies(m.pty);m.deliver(events);m.mu.Unlock();if outErr!=nil{m.pty.Stop();break}}
         if err!=nil{if !errors.Is(err,io.EOF){m.pty.Stop()};break}
     }
     waitErr:=m.pty.Wait();code:=0;if waitErr!=nil{code=1;var status interface{ExitCode()int;error};if errors.As(waitErr,&status){code=status.ExitCode()}}
@@ -105,6 +110,8 @@ func (m *Managed) Resize(id string,p terminal.ControlParams,cols,rows int)error{
 // Ready must only be called by a validated adapter run channel, never a client.
 func (m *Managed) Ready(){m.mu.Lock();defer m.mu.Unlock();m.deliver(m.state.MarkReady())}
 func (m *Managed) Snapshot()terminal.Snapshot{return m.state.Snapshot()}
+func (m *Managed) Screen(id,run string,after *uint64)(terminal.Screen,error){return m.state.Screen(id,run,after)}
+func (m *Managed) Scrollback(id,run string,before *uint64,limit int)(terminal.History,error){return m.state.Scrollback(id,run,before,limit)}
 func (m *Managed) Read(after uint64)(terminal.Replay,error){return m.state.Read(after)}
 func (m *Managed) Done()<-chan struct{}{return m.done}
 func (m *Managed) Shutdown(ctx context.Context)error{return m.pty.Shutdown(ctx)}

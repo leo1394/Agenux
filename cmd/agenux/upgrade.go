@@ -33,11 +33,13 @@ func upgradeCLI(self string,args []string) error {
         if _,err=os.Stat("/var/lib/agenux-deployment");err!=nil{return err}
         return upgradeLinux(root,release,active,version)
     }
-    if len(args)!=0 {return errors.New("usage: agenux upgrade")}
+    syncOnly:=runtime.GOOS=="darwin"&&len(args)==1&&args[0]=="--sync-homebrew"
+    if len(args)!=0&&!syncOnly{return errors.New("usage: agenux upgrade")}
     resolved,err:=filepath.EvalSymlinks(self)
     if err!=nil{return err}
     release:=filepath.Dir(filepath.Dir(resolved))
     root:=filepath.Dir(release)
+    if syncOnly{return syncActiveMacKeg(resolved,root,syncMacServices)}
     var cmd *exec.Cmd
     if filepath.Base(root)=="agenux" && filepath.Base(filepath.Dir(root))=="Cellar" {
         brew,err:=exec.LookPath("brew")

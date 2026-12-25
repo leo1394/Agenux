@@ -102,7 +102,7 @@ agenux --help
 
 ### 备选：下载源码并编译
 
-安装 Go 1.23 或更新版本及 make（macOS 可通过 Xcode Command Line Tools 获取 make）。下载项目源码并进入包含 Makefile 的目录，运行以下命令。Linux 主机如需托管系统服务，还需要 systemd 和 OpenSSH。
+安装 Go 1.26 或更新版本及 make（macOS 可通过 Xcode Command Line Tools 获取 make）。下载项目源码并进入包含 Makefile 的目录，运行以下命令。Linux 主机如需托管系统服务，还需要 systemd 和 OpenSSH。
 
 ```sh
 make install PREFIX="$HOME/.local"
@@ -137,6 +137,8 @@ agenux --instance NAME session history ID | less
 agenux --instance NAME session rename ID "Release review"
 agenux --instance NAME session attach ID
 ```
+
+配合支持[视口协议 v1](docs/terminal-viewport-v1.md) 的 Janus 客户端，`janus connect` 连接 Agent 时会打开独立视口。上滚或按 Page Up 可浏览保留的终端行及可用的原生对话，按 End 回到实时画面。
 
 使用 `agenux session new --exclusive` 或 `janus connect DEVICE --exclusive` 创建独占会话。其他已授权连接可以观测运行中的终端、读取历史；只有创建连接可以输入、获取控制权或停止会话。创建连接断开后，运行中的终端仍受保护，直到进程退出。Super Agent 可在 `initialize` 响应中确认 `terminalMultiplex.exclusiveSession`，再通过同一条 A2X 连接调用 `session.open` 并传入 `{"exclusive":true}`。
 

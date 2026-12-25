@@ -73,8 +73,33 @@ func upgradeHomebrewMac(brew,formula,root string)error{
     if !installedRelease.MatchString(v)||strings.Contains(v,"-"){return errors.New("expected stable Agenux bottle")}
     versionOut,e:=exec.Command(filepath.Join(active,"bin/agenux"),"version").Output()
     if e!=nil||!bytes.HasPrefix(versionOut,[]byte("agenux version "+v+" ")){return errors.New("Homebrew version mismatch")}
-    if e=syncMacServices(brew,formula,v);e!=nil{return fmt.Errorf("Homebrew CLI %s installed, system upgrade incomplete. Fix the error and rerun agenux upgrade: %w",v,e)}
+    // The running process still embeds the previous release's migration code.
+    // Keep the Cellar lock while the active CLI performs only the managed phase.
+    return handoffMacUpgrade(active,lock)
+}
+
+func handoffMacUpgrade(active string,lock *os.File)error{
+    c:=exec.Command(filepath.Join(active,"bin/agenux"),"upgrade","--sync-homebrew")
+    c.ExtraFiles=[]*os.File{lock}
+    c.Stdin,c.Stdout,c.Stderr=os.Stdin,os.Stdout,os.Stderr
+    if err:=c.Run();err!=nil{return fmt.Errorf("Homebrew CLI %s installed, system upgrade incomplete. Fix the error and rerun agenux upgrade: %w",filepath.Base(active),err)}
     return nil
+}
+
+func syncActiveMacKeg(self,root string,syncServices func(string,string,string)error)error{
+    if os.Geteuid()==0||filepath.Base(root)!="agenux"||filepath.Base(filepath.Dir(root))!="Cellar"{return errors.New("expected a Homebrew upgrade handoff")}
+    lock:=os.NewFile(3,"agenux-cellar")
+    if lock==nil{return errors.New("missing Homebrew upgrade lock")}
+    defer lock.Close()
+    held,err:=lock.Stat();if err!=nil{return errors.New("missing Homebrew upgrade lock")}
+    cellar,err:=os.Stat(root)
+    if err!=nil||!os.SameFile(held,cellar)||syscall.Flock(3,syscall.LOCK_EX|syscall.LOCK_NB)!=nil{return errors.New("invalid Homebrew upgrade lock")}
+    brew,err:=exec.LookPath("brew");if err!=nil{return err}
+    const formula="leo1394/agenux/agenux"
+    prefix,err:=brewPath(brew,"--prefix",formula);if err!=nil{return err}
+    active,err:=filepath.EvalSymlinks(prefix)
+    if err!=nil||!installedRelease.MatchString(version)||strings.Contains(version,"-")||active!=filepath.Join(root,version)||self!=filepath.Join(active,"bin/agenux"){return errors.New("active Homebrew release changed during upgrade")}
+    return syncServices(brew,formula,version)
 }
 
 func syncMacServices(brew,formula,v string)error{

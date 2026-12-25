@@ -102,7 +102,7 @@ Supports amd64 and arm64. Use `--version X.Y.Z` to select a release.
 
 ### Fallback: download and build from source
 
-Install Go 1.23 or later and make (available through Xcode Command Line Tools on macOS). Download the source, open the directory containing the Makefile and run the following commands. Managed Linux system services also require systemd and OpenSSH.
+Install Go 1.26 or later and make (available through Xcode Command Line Tools on macOS). Download the source, open the directory containing the Makefile and run the following commands. Managed Linux system services also require systemd and OpenSSH.
 
 ```sh
 make install PREFIX="$HOME/.local"
@@ -137,6 +137,8 @@ agenux --instance NAME session history ID | less
 agenux --instance NAME session rename ID "Release review"
 agenux --instance NAME session attach ID
 ```
+
+With a compatible Janus client, `janus connect` opens an isolated Agent viewport. Scroll up or use Page Up to browse earlier output and available conversation history. End returns to live output. See [viewport v1](docs/terminal-viewport-v1.md) for limits and compatibility.
 
 Use `agenux session new --exclusive` or `janus connect DEVICE --exclusive` to create a session for a single controlling connection. Other authorized connections can watch the running terminal and read history. Only the creator can send input, take control, or stop the session. If the creator disconnects, a running terminal stays protected until its process exits. A Super Agent can check `terminalMultiplex.exclusiveSession` in `initialize` and request `{"exclusive":true}` in `session.open` on the same A2X connection.
 

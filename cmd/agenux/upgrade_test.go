@@ -9,6 +9,7 @@ import (
     "runtime"
     "slices"
     "strings"
+    "syscall"
     "testing"
 )
 
@@ -109,4 +110,40 @@ func TestMacManagedUpgrade(t *testing.T){
     c:=exec.Command("python3","-I","-S","testdata/upgrade_mac_test.py")
     c.Stdin=strings.NewReader(macTransaction)
     if out,err:=c.CombinedOutput();err!=nil{t.Fatalf("%v: %s",err,out)}
+}
+
+func TestMacUpgradeHandoff(t *testing.T){
+    if os.Geteuid()==0{t.Skip("Homebrew requires a non-root user")}
+    if root:=os.Getenv("AGENUX_TEST_HANDOFF_ROOT");root!=""{
+        self:=filepath.Join(root,version,"bin/agenux")
+        err:=syncActiveMacKeg(self,root,func(brew,formula,v string)error{
+            if formula!="leo1394/agenux/agenux"||v!=version{t.Fatal(formula,v)}
+            other,e:=os.Open(root);if e!=nil{t.Fatal(e)};defer other.Close()
+            if syscall.Flock(int(other.Fd()),syscall.LOCK_EX|syscall.LOCK_NB)!=syscall.EWOULDBLOCK{t.Fatal("upgrade lock lost")}
+            return os.WriteFile(filepath.Join(root,"synced"),[]byte(v),0600)
+        })
+        if os.Getenv("AGENUX_TEST_STALE")!=""{
+            if err==nil||!strings.Contains(err.Error(),"active Homebrew release changed"){t.Fatal(err)}
+        }else if err!=nil{t.Fatal(err)}
+        return
+    }
+    tmp,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
+    root:=filepath.Join(tmp,"Cellar","agenux")
+    active:=filepath.Join(root,version)
+    if err=os.MkdirAll(filepath.Join(active,"bin"),0755);err!=nil{t.Fatal(err)}
+    script:="#!/bin/sh\nset -eu\n[ \"$1\" = upgrade ] && [ \"$2\" = --sync-homebrew ] || exit 2\nexec \"$AGENUX_TEST_BINARY\" -test.run '^TestMacUpgradeHandoff$'\n"
+    if err=os.WriteFile(filepath.Join(active,"bin/agenux"),[]byte(script),0755);err!=nil{t.Fatal(err)}
+    if err=os.WriteFile(filepath.Join(tmp,"brew"),[]byte("#!/bin/sh\n[ \"$1\" = --prefix ] || exit 2\necho \"$AGENUX_TEST_PREFIX\"\n"),0755);err!=nil{t.Fatal(err)}
+    exe,err:=os.Executable();if err!=nil{t.Fatal(err)}
+    t.Setenv("PATH",tmp+":"+os.Getenv("PATH"))
+    t.Setenv("AGENUX_TEST_HANDOFF_ROOT",root)
+    t.Setenv("AGENUX_TEST_BINARY",exe)
+    t.Setenv("AGENUX_TEST_PREFIX",active)
+    lock,err:=os.Open(root);if err!=nil{t.Fatal(err)};defer lock.Close()
+    if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{t.Fatal(err)}
+    if err=handoffMacUpgrade(active,lock);err!=nil{t.Fatal(err)}
+    if data,e:=os.ReadFile(filepath.Join(root,"synced"));e!=nil||string(data)!=version{t.Fatal("active release did not synchronize",e)}
+    t.Setenv("AGENUX_TEST_PREFIX",root)
+    t.Setenv("AGENUX_TEST_STALE","1")
+    if err=handoffMacUpgrade(active,lock);err!=nil{t.Fatal(err)}
 }

@@ -10,6 +10,7 @@ import (
     "encoding/hex"
     "encoding/json"
     "errors"
+    "fmt"
     "io"
     "os"
     "path/filepath"
@@ -29,7 +30,7 @@ func sameDeploymentPrincipals(a,b []identity.Principal)bool{
 }
 func pinnedDeploymentFile(path,expected string)error{
     if !deploymentDigest.MatchString(expected)||execution.ValidateAdministratorPath(path,false)!=nil{return errors.New("untrusted production runtime pin")}
-    f,err:=os.Open(path);if err!=nil{return err};defer f.Close();st,err:=f.Stat();if err!=nil||st.Size()>agentruntime.MaxRuntimeBinarySize{return errors.New("invalid production runtime file")};sum:=sha256.New();if _,err=io.Copy(sum,f);err!=nil{return err};if hex.EncodeToString(sum.Sum(nil))!=expected{return errors.New("production runtime pin changed")};return nil
+    f,err:=os.Open(path);if err!=nil{return err};defer f.Close();st,err:=f.Stat();if err!=nil||st.Size()>agentruntime.MaxRuntimeBinarySize{return errors.New("invalid production runtime file")};sum:=sha256.New();if _,err=io.Copy(sum,f);err!=nil{return err};if hex.EncodeToString(sum.Sum(nil))!=expected{return fmt.Errorf("production runtime pin changed: %q",path)};return nil
 }
 func verifyProductionPins(c candidateDeployment,profiles []execution.IsolatedProfile)error{
     required:=map[string]bool{c.Binary:true,c.BrokerBinary:true,c.Policy:true};principals:=map[string]bool{}
@@ -47,7 +48,7 @@ func verifyProductionPins(c candidateDeployment,profiles []execution.IsolatedPro
     }
     for _,p:=range profiles{if !principals[p.Principal]{return errors.New("unplanned execution principal")};delete(principals,p.Principal);required[p.Native.Executable]=true;if adapter.Lookup(p.Native.Type).UsesBridge(){required[p.Native.PiEntry]=true;required[p.Native.Bridge]=true};for _,t:=range p.Tasks{if t.Protocol=="native"{continue};required[t.Executable]=true;if t.PDFExecutable!=""{required[t.PDFExecutable]=true;required[t.PDFInfo()]=true}}}
     if len(principals)!=0{return errors.New("production principal lacks execution profile")}
-    for path:=range required{if _,ok:=c.Pins[path];!ok{return errors.New("missing production runtime pin")}}
+    for path:=range required{if _,ok:=c.Pins[path];!ok{return fmt.Errorf("missing production runtime pin: %q",path)}}
     for path,hash:=range c.Pins{if err:=pinnedDeploymentFile(path,hash);err!=nil{return err}};return nil
 }
 // Production preparation validates fixed identities and runtime artifacts. It
