@@ -26,7 +26,7 @@ class Agenux < Formula
   end
 
   test do
-    expected = build.head? ? "agenux version dev (development build)" : "agenux version 1.0.12 (2026-12-24)"
+    expected = build.head? ? "agenux version dev (development build)" : "agenux version 1.0.13 (2026-12-25)"
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux --version")
     assert_equal "#{expected}\n#{homepage}\n", shell_output("#{bin}/agenux version")
     assert_match "piEntryPresent", shell_output("#{bin}/agenux doctor")
