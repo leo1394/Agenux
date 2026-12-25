@@ -51,6 +51,7 @@ func (p *terminalPeer) stream(ctx context.Context,job *execution.Managed,q *exec
         params:=map[string]any{"sessionId":sid,"runId":e.RunID}
         method:=""
         switch e.Kind{
+        case "changed":method="terminal.changed";params["attachmentId"]=p.id;params["seq"]=e.LastSeq
         case "output":method="terminal.data";params["seq"]=e.Frame.Seq;params["data"]=e.Frame.Data;params["cols"]=e.Frame.Cols;params["rows"]=e.Frame.Rows
         case "ready":method="terminal.ready"
         case "control":method="terminal.control.changed";params["epoch"]=e.Epoch;params["controllerAttachmentId"]=e.ControllerAttachmentID;if e.ControllerAttachmentID==""{params["controllerAttachmentId"]=nil};role:="view";if e.ControllerAttachmentID==p.id{role="control"};params["role"]=role;params["attachmentId"]=p.id
@@ -64,7 +65,7 @@ var errBusy=errors.New("Session busy")
 func decodeParams(p map[string]json.RawMessage,target any)error{
     data,err:=json.Marshal(p);if err!=nil{return errTerminalParams}
     // Null is not a numeric/boolean value; distinguish absent optional fields.
-    for _,key:=range []string{"cols","rows","afterSeq","epoch","expectedEpoch","takeover","mode"}{if string(p[key])=="null"{return errTerminalParams}}
+    for _,key:=range []string{"cols","rows","afterSeq","epoch","expectedEpoch","takeover","mode","viewportVersion","before","limit"}{if string(p[key])=="null"{return errTerminalParams}}
     if json.Unmarshal(data,target)!=nil{return errTerminalParams};return nil
 }
 func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,method string,p map[string]json.RawMessage)(any,error){
@@ -78,7 +79,7 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
     job:=r.jobs[key]
     owner:=r.exclusive[key];observer:=owner!=""&&owner!=peer.id
     if observer{
-        switch method{case "terminal.open","terminal.detach","terminal.read":default:return nil,errExclusive}
+        switch method{case "terminal.open","terminal.detach","terminal.read","terminal.snapshot","terminal.scrollback":default:return nil,errExclusive}
     }
     if method=="session.stop"{
         if turn:=r.turns[key];turn!=nil{turn.cancel();r.mu.Unlock();select{case <-turn.done:case <-time.After(5*time.Second):r.mu.Lock();return nil,errBusy};r.mu.Lock()}
@@ -90,6 +91,7 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
         if r.turns[key]!=nil{return nil,errBusy}
         if _,err=s.sessions.Usable(principal,sid);err!=nil{return nil,err}
         var params terminal.OpenParams;if err=decodeParams(p,&params);err!=nil{return nil,err}
+        if params.ViewportVersion<0||params.ViewportVersion>1||params.ViewportVersion==1&&(params.Mode==nil||params.AfterSeq!=0){return nil,errTerminalParams}
         if observer{
             if job==nil||job.Snapshot().Finished{return nil,errExclusive}
             if params.Mode==nil{return nil,errExclusive}
@@ -122,6 +124,16 @@ func (s *Server) terminalCall(auth *identity.Connection,peer *terminalPeer,metho
     case "terminal.control.release":return job.Release(peer.id,control)
     case "terminal.input":var data string;if len(p["data"])==0||string(p["data"])=="null"||json.Unmarshal(p["data"],&data)!=nil{return nil,errTerminalParams};return map[string]any{},job.Input(peer.id,control,data)
     case "terminal.resize":var size struct{Cols,Rows int};if err=decodeParams(p,&size);err!=nil{return nil,err};return map[string]any{},job.Resize(peer.id,control,size.Cols,size.Rows)
+    case "terminal.snapshot":
+        var q struct{AfterSeq *uint64;RunID string}
+        if err=decodeParams(p,&q);err!=nil{return nil,err}
+        r.mu.Unlock();defer r.mu.Lock()
+        return job.Screen(peer.id,q.RunID,q.AfterSeq)
+    case "terminal.scrollback":
+        var q struct{Before *uint64;Limit int;RunID string}
+        if err=decodeParams(p,&q);err!=nil{return nil,err}
+        r.mu.Unlock();defer r.mu.Lock()
+        return job.Scrollback(peer.id,q.RunID,q.Before,q.Limit)
     case "terminal.read":var cursor struct{AfterSeq uint64};if err=decodeParams(p,&cursor);err!=nil{return nil,err};return job.Read(cursor.AfterSeq)
     }
     return nil,errUnsupported

@@ -1,7 +1,8 @@
 node_modules/
 .DS_Store
 
-/docs/
+/docs/*
+!/docs/terminal-viewport-v1.md
 /build/
 /tests/
 

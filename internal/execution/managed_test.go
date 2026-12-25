@@ -96,3 +96,22 @@ func TestManagedSlowPeerDuringReplay(t *testing.T){
     if _,ok:=slow.Next(ctx);ok{t.Fatal("slow peer still replaying")}
     if e,ok:=fast.Next(ctx);!ok||e.Kind!="control"||e.ControllerAttachmentID!=""{t.Fatal("control not released",e)}
 }
+
+func TestViewportSlowPeerCoalescesChanges(t *testing.T){
+    t.Setenv("AGENUX_DISABLE_VIEWPORT","0")
+    state,err:=terminal.New("[]",80,24,0);if err!=nil{t.Fatal(err)}
+    state.EnableViewport();defer state.Exit(0,"")
+    m:=&Managed{state:state,pty:replayPTY{},peers:map[string]*EventStream{}}
+    mode:="view"
+    a,q,err:=m.Attach("slow","[]",terminal.OpenParams{Mode:&mode,Cols:80,Rows:24,ViewportVersion:1})
+    if err!=nil||a.ViewportVersion!=1{t.Fatal(a,err)}
+    for i:=0;i<1000;i++{
+        events,err:=state.Output([]byte("x"));if err!=nil{t.Fatal(err)}
+        m.deliver(events)
+    }
+    ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
+    e,ok:=q.Next(ctx)
+    if !ok||e.Kind!="changed"||e.LastSeq!=1000||len(q.live)!=0||!m.Attached("slow"){t.Fatal(e,ok)}
+    events,_:=state.Output([]byte("y"));m.deliver(events)
+    if e,ok=q.Next(ctx);!ok||e.LastSeq!=1001{t.Fatal("stream stalled",e)}
+}

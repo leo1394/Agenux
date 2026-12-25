@@ -49,6 +49,7 @@ type Summary struct {
     Ready bool `json:"ready"`
 }
 type OpenResult struct {
+    ViewportVersion int `json:"viewportVersion,omitempty"`
     Summary
     FirstSeq uint64 `json:"firstSeq"`
     LastSeq uint64 `json:"lastSeq"`
@@ -63,6 +64,7 @@ type Replay struct {
     OutputGap bool `json:"outputGap"`
 }
 type OpenParams struct {
+    ViewportVersion int `json:"viewportVersion,omitempty"`
     Mode *string `json:"mode"`
     Cols int `json:"cols"`
     Rows int `json:"rows"`
@@ -89,7 +91,7 @@ type Event struct {
     ExitReason string
     LastSeq uint64
 }
-type client struct{catalog string;modern bool}
+type client struct{catalog string;modern,viewport bool}
 type Session struct {
     mu sync.Mutex
     catalog string
@@ -103,6 +105,7 @@ type Session struct {
     frames []Frame
     bytes,maxBytes int
     seq,eventSeq uint64
+    view *viewport
     pending int
 }
 func New(catalog string,cols,rows,maxBytes int)(*Session,error){
@@ -141,13 +144,18 @@ func (s *Session) attach(id,catalog string,p OpenParams,resize func(int,int)erro
     if s.finished||id==""{return OpenResult{},nil,ErrNotFound}
     modern:=p.Mode!=nil;mode:="";if modern{mode=*p.Mode;if mode!="view"&&mode!="control"{return OpenResult{},nil,ErrMode}}
     if p.AfterSeq>0&&p.RunID!=s.runID{return OpenResult{},nil,ErrRun}
-    replay,err:=s.read(p.AfterSeq);if err!=nil{return OpenResult{},nil,err}
-    if _,exists:=s.clients[id];exists{return OpenResult{s.summary(id),replay.FirstSeq,replay.LastSeq,replay.OutputGap,true},nil,nil}
+    if p.ViewportVersion<0||p.ViewportVersion>1||p.ViewportVersion==1&&(!modern||p.AfterSeq!=0){return OpenResult{},nil,ErrMode}
+    version:=0
+    if p.ViewportVersion==1&&s.view!=nil&&viewportSize(p.Cols,p.Rows){version=1}
+    replay:=Replay{FirstSeq:s.seq+1,LastSeq:s.seq}
+    if version==0{var err error;replay,err=s.read(p.AfterSeq);if err!=nil{return OpenResult{},nil,err}}
+    if c,exists:=s.clients[id];exists{if c.viewport!=(version==1){return OpenResult{},nil,ErrMode};return OpenResult{version,s.summary(id),replay.FirstSeq,replay.LastSeq,replay.OutputGap,true},nil,nil}
     if !modern&&s.controller!=""{return OpenResult{},nil,errors.New("Terminal already attached")}
     if (!modern||mode=="control"&&s.controller=="")&&catalog!=s.catalog{return OpenResult{},nil,ErrCatalog}
     if len(s.clients)>=128{return OpenResult{},nil,ErrLimit}
+    if s.controller==""&&mode!="view"&&!s.canSize(p.Cols,p.Rows){return OpenResult{},nil,ErrDimensions}
     if s.controller==""&&mode!="view"&&resize!=nil{if err:=resize(p.Cols,p.Rows);err!=nil{return OpenResult{},nil,err}}
-    s.clients[id]=client{catalog,modern};s.order=append(s.order,id)
+    s.clients[id]=client{catalog,modern,version==1};s.order=append(s.order,id)
     events:=[]Event{}
     takeControl:=s.controller==""&&mode!="view"
     if takeControl{
@@ -157,7 +165,7 @@ func (s *Session) attach(id,catalog string,p OpenParams,resize func(int,int)erro
     for _,frame:=range replay.Frames{event:=s.event(id,"output");event.Frame=frame;events=append(events,event)}
     // A successful resize creates a new frame after the replay cursor.
     if takeControl{events=append(events,s.setSize(p.Cols,p.Rows)...)}
-    return OpenResult{s.summary(id),replay.FirstSeq,replay.LastSeq,replay.OutputGap,false},events,nil
+    return OpenResult{version,s.summary(id),replay.FirstSeq,replay.LastSeq,replay.OutputGap,false},events,nil
 }
 func (s *Session) validate(id string,p ControlParams,control bool)error{
     c,ok:=s.clients[id];if !ok{return ErrNotFound}
@@ -199,28 +207,35 @@ func (s *Session) WriteInput(id string,p ControlParams,data string,sink io.Write
 }
 func (s *Session) setSize(cols,rows int)[]Event{
     changed:=s.cols!=cols||s.rows!=rows;s.cols=cols;s.rows=rows
+    if changed&&s.view!=nil{
+        if !viewportSize(cols,rows){s.view.clear();s.view=nil}else{s.view.cached=nil;s.view.vt.Resize(cols,rows)}
+    }
     if changed{return s.output("")};return nil
 }
 func (s *Session) Resize(id string,p ControlParams,cols,rows int)([]Event,error){
     s.mu.Lock();defer s.mu.Unlock();if err:=s.validate(id,p,true);err!=nil{return nil,err}
-    if !dimensions(cols,rows){return nil,ErrDimensions};return s.setSize(cols,rows),nil
+    if !s.canSize(cols,rows){return nil,ErrDimensions};return s.setSize(cols,rows),nil
 }
 // ResizePTY publishes new geometry only after a successful bounded ioctl.
 // The trusted device must not call back into this Session.
 func (s *Session) ResizePTY(id string,p ControlParams,cols,rows int,device interface{Resize(int,int)error})([]Event,error){
     s.mu.Lock();defer s.mu.Unlock();if err:=s.validate(id,p,true);err!=nil{return nil,err}
-    if !dimensions(cols,rows)||device==nil{return nil,ErrDimensions}
+    if !s.canSize(cols,rows)||device==nil{return nil,ErrDimensions}
     if err:=device.Resize(cols,rows);err!=nil{return nil,err};return s.setSize(cols,rows),nil
 }
 func (s *Session) output(data string)[]Event{
     if s.finished{return nil}
     s.seq++;frame:=Frame{s.seq,data,s.runID,s.cols,s.rows};s.frames=append(s.frames,frame);s.bytes+=len(data)+64
     for s.bytes>s.maxBytes&&len(s.frames)>0{s.bytes-=len(s.frames[0].Data)+64;s.frames[0]=Frame{};s.frames=s.frames[1:]}
-    events:=s.broadcast("output");for i:=range events{events[i].Frame=frame};return events
+    events:=s.broadcast("output");for i:=range events{if s.clients[events[i].AttachmentID].viewport{events[i].Kind="changed";events[i].LastSeq=s.seq}else{events[i].Frame=frame}};return events
 }
 func (s *Session) Output(data []byte)([]Event,error){
     s.mu.Lock();defer s.mu.Unlock()
     if s.finished{return nil,nil};if len(data)>262144||s.seq>=maxSafe{return nil,ErrLimit}
+    if s.view!=nil{
+        v:=s.view;v.answer=s.clients[s.controller].viewport;v.replies=v.replies[:0]
+        if _,err:=v.vt.Write(data);err!=nil{return nil,err}
+    }
     return s.output(base64.StdEncoding.EncodeToString(data)),nil
 }
 func (s *Session) MarkReady()[]Event{s.mu.Lock();defer s.mu.Unlock();if s.finished||s.ready{return nil};s.ready=true;return s.broadcast("ready")}
@@ -228,6 +243,7 @@ func (s *Session) Exit(code int,reason string)[]Event{
     s.mu.Lock();defer s.mu.Unlock();if s.finished{return nil};s.finished=true
     if reason==""{reason="process-exited"};events:=s.broadcast("exit")
     for i:=range events{events[i].ExitCode=code;events[i].ExitReason=reason;events[i].LastSeq=s.seq}
+    if s.view!=nil{s.view.clear();s.view=nil}
     s.clients=map[string]client{};s.order=nil;s.controller="";return events
 }
 

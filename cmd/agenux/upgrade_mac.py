@@ -35,6 +35,10 @@ def sha(data):
 
 def run(*args):
     result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=45, env=env)
+    if result.returncode and args[1:2] == ("deployment",):
+        detail = result.stderr.decode(errors="replace").strip().splitlines()
+        reason = "".join(c for c in detail[0][:320] if c.isprintable()) if detail else "no diagnostic"
+        raise RuntimeError(f"deployment {args[2]} exited {result.returncode}: {reason}")
     require(not result.returncode, "Failed: " + " ".join(map(str, args[:2])))
     return result.stdout
 
@@ -298,7 +302,12 @@ def stage(label, previous, target, edits, probes):
     binary = target / "bin/agenux"
 
     def deploy(action):
-        return run(binary, "deployment", action, "--config", candidate)
+        try:
+            return run(binary, "deployment", action, "--config", candidate)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(f"{name}: deployment {action} timed out after {error.timeout}s") from error
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(f"{name}: {error} (candidate: {candidate})") from error
 
     result = json.loads(deploy("preflight"))
     require(result["instance"] == name and result["servicesChanged"] is False, "Preflight: " + name)

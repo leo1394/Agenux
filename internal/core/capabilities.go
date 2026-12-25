@@ -1,9 +1,12 @@
 package core
 
-import "agenux-cli/internal/adapter"
+import (
+    "agenux-cli/internal/adapter"
+    "agenux-cli/internal/terminal"
+)
 
 func(s *Server)terminalCapabilities()map[string]any{
-    result:=map[string]any{"version":1,"geometryVersion":1,"takeoverPolicy":"direct","exclusiveSession":true,"exclusiveRecoveryVersion":1};if adapter.Lookup(s.config.AgentType).TerminalOnly(){result["nativeResume"]=false};if adapter.Lookup(s.config.AgentType).ClientTools{result["readinessVersion"]=1};return result
+    result:=map[string]any{"version":1,"geometryVersion":1,"takeoverPolicy":"direct","exclusiveSession":true,"exclusiveRecoveryVersion":1};if terminal.ViewportsEnabled(){result["viewportVersion"]=1};if adapter.Lookup(s.config.AgentType).TerminalOnly(){result["nativeResume"]=false};if adapter.Lookup(s.config.AgentType).ClientTools{result["readinessVersion"]=1};return result
 }
 func(s *Server)capabilities()map[string]any{
     result:=map[string]any{"workspaceIsolation":"principal-v1","nativePty":s.terminals!=nil,"clientTools":s.nativeTurn!=nil&&adapter.Lookup(s.config.AgentType).ClientTools,"delegatedTasks":s.tasks!=nil&&s.taskWorkerDone!=nil,"usage":"when-reported"}

@@ -130,6 +130,13 @@ class Transaction(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected fixed task"):
             m["migrate_report"](json.dumps(policy).encode(), previous, target)
 
+    def test_deployment_failure_detail(self):
+        with patch.object(m["subprocess"], "run") as run:
+            run.return_value.returncode = 1
+            run.return_value.stderr = b"missing production runtime pin\nignored"
+            with self.assertRaisesRegex(RuntimeError, "deployment preflight exited 1: missing production runtime pin$"):
+                m["run"]("/agenux", "deployment", "preflight", "--config", "/config.json")
+
     def test_stage(self):
         def file(path, data):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,6 +171,12 @@ class Transaction(unittest.TestCase):
                 return render(binary, path)
             return str(path).encode()
         edits = {}
+        with patch.object(m["subprocess"], "run") as command:
+            command.return_value.returncode = 1
+            command.return_value.stderr = b"missing production runtime pin"
+            with self.assertRaisesRegex(RuntimeError, "default: deployment preflight exited 1: missing production runtime pin"):
+                m["stage"](label, self.programs[label], self.new, edits, {})
+            self.assertFalse(edits)
         with patch.dict(m, run=deploy):
             m["stage"](label, self.programs[label], self.new, edits, {})
             updated = json.loads(Path(edits[m["binding"]("default")].decode()).read_bytes())
